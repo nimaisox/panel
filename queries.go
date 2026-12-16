@@ -1,0 +1,184 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+func (p *panel) profile(w http.ResponseWriter, r *http.Request) {
+	var id, used, total, roleID int64
+	var name, role string
+	var limit *int64
+	err := p.db.QueryRowContext(r.Context(), `SELECT a.id,a.username,a.used_traffic,a.data_limit,r.id,r.name,(SELECT count(*) FROM users WHERE admin_id=a.id)`+ownerSQL, r.PathValue("owner")).Scan(&id, &name, &used, &limit, &roleID, &role, &total)
+	if err != nil {
+		fail(w, 503)
+		return
+	}
+	reply(w, 200, object{"id": id, "username": name, "status": "active", "is_disabled": false, "used_traffic": used, "data_limit": limit, "total_users": total, "role": object{"id": roleID, "name": role, "is_owner": true}})
+}
+
+func (p *panel) stats(w http.ResponseWriter, r *http.Request) {
+	where := ""
+	var traffic int64
+	args := []any{}
+	if name := r.URL.Query().Get("admin_username"); name != "" {
+		var id int64
+		if err := p.db.QueryRowContext(r.Context(), "SELECT id,used_traffic FROM admins WHERE username=?", name).Scan(&id, &traffic); err != nil {
+			fail(w, 404)
+			return
+		}
+		where = " WHERE admin_id=?"
+		args = append(args, id)
+	}
+	var total, online, active, hold, disabled, expired, limited, up, down int64
+	err := p.db.QueryRowContext(r.Context(), `SELECT count(*),count(*) FILTER(WHERE julianday(online_at)>julianday('now','-2 minutes')),
+ count(*) FILTER(WHERE status='active'),count(*) FILTER(WHERE status='on_hold'),count(*) FILTER(WHERE status='disabled'),
+ count(*) FILTER(WHERE status='expired'),count(*) FILTER(WHERE status='limited'),
+ coalesce((SELECT uplink FROM system LIMIT 1),0),coalesce((SELECT downlink FROM system LIMIT 1),0) FROM users`+where, args...).Scan(&total, &online, &active, &hold, &disabled, &expired, &limited, &up, &down)
+	if err != nil {
+		fail(w, 503)
+		return
+	}
+	if where != "" {
+		up = 0
+		down = traffic
+	}
+	result := object{"total_user": total, "online_users": online, "active_users": active, "on_hold_users": hold, "disabled_users": disabled, "expired_users": expired, "limited_users": limited, "incoming_bandwidth": up, "outgoing_bandwidth": down}
+	if r.URL.Path == "/api/system" {
+		for k, v := range resources(r) {
+			result[k] = v
+		}
+	}
+	reply(w, 200, result)
+}
+
+func (p *panel) inbounds(w http.ResponseWriter, r *http.Request) {
+	var tags []byte
+	if err := p.db.QueryRowContext(r.Context(), "SELECT json_group_array(tag) FROM (SELECT tag FROM inbounds ORDER BY tag)").Scan(&tags); err != nil {
+		fail(w, 503)
+		return
+	}
+	reply(w, 200, json.RawMessage(tags))
+}
+
+// Identifiers are supplied only by the route registry. Bind all filter values.
+func (p *panel) simple(table, col string) http.HandlerFunc {
+	fields := "'id',id,'" + col + "'," + col
+	if table == "nodes" {
+		fields += ",'status',status,'core_config_id',core_config_id"
+	}
+	return func(w http.ResponseWriter, r *http.Request) { p.list(w, r, table, col, fields) }
+}
+
+func (p *panel) groups(w http.ResponseWriter, r *http.Request) {
+	p.list(w, r, "groups", "name", `'id',id,'name',name,'is_disabled',json(CASE WHEN is_disabled THEN 'true' ELSE 'false' END),
+ 'total_users',(SELECT count(*) FROM users_groups_association WHERE groups_id=groups.id),
+ 'inbound_tags',json((SELECT json_group_array(i.tag) FROM inbounds i JOIN inbounds_groups_association g ON g.inbound_id=i.id WHERE g.group_id=groups.id))`)
+}
+
+func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields string) {
+	q := r.URL.Query()
+	conditions := []string{"1"}
+	args := []any{}
+	item := r.PathValue("id")
+	if item != "" {
+		q.Set("ids", item)
+		q.Del("offset")
+		q.Del("limit")
+		q.Del("search")
+	}
+	for _, filter := range []string{"ids", "usernames"} {
+		if filter == "usernames" && col != "username" {
+			continue
+		}
+		values := q[filter]
+		if len(values) == 0 {
+			continue
+		}
+		for _, v := range values {
+			if filter == "ids" {
+				if _, err := strconv.ParseInt(v, 10, 64); err != nil {
+					fail(w, 422)
+					return
+				}
+			}
+			args = append(args, v)
+		}
+		conditions = append(conditions, strings.TrimSuffix(filter, "s")+" IN (?"+strings.Repeat(",?", len(values)-1)+")")
+	}
+	if search := q.Get("search"); search != "" {
+		conditions = append(conditions, "instr(lower("+col+"),lower(?))>0")
+		args = append(args, search)
+	}
+	order := []string{}
+	for _, s := range q["sort"] {
+		field := strings.TrimPrefix(s, "-")
+		if field != "id" && field != col {
+			fail(w, 422)
+			return
+		}
+		if s != field {
+			field += " DESC"
+		}
+		order = append(order, field)
+	}
+	order = append(order, "id")
+	limit, offset := -1, 0
+	if q.Get("all") != "true" {
+		for k, dest := range map[string]*int{"offset": &offset, "limit": &limit} {
+			if q.Has(k) {
+				n, err := strconv.Atoi(q.Get(k))
+				if err != nil || n < 0 {
+					fail(w, 422)
+					return
+				}
+				*dest = n
+			}
+		}
+	}
+	from := " FROM " + table + " WHERE " + strings.Join(conditions, " AND ")
+	tx, err := p.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, 503)
+		return
+	}
+	defer tx.Rollback()
+	var total int
+	if err = tx.QueryRowContext(r.Context(), "SELECT count(*)"+from, args...).Scan(&total); err != nil {
+		fail(w, 503)
+		return
+	}
+	rows, err := tx.QueryContext(r.Context(), "SELECT json_object("+fields+")"+from+" ORDER BY "+strings.Join(order, ",")+" LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	if err != nil {
+		fail(w, 503)
+		return
+	}
+	defer rows.Close()
+	data := []json.RawMessage{}
+	for rows.Next() {
+		var raw []byte
+		if err = rows.Scan(&raw); err != nil {
+			fail(w, 503)
+			return
+		}
+		data = append(data, raw)
+	}
+	if rows.Err() != nil {
+		fail(w, 503)
+		return
+	}
+	if item != "" {
+		if len(data) == 0 {
+			fail(w, 404)
+			return
+		}
+		reply(w, 200, data[0])
+		return
+	}
+	if table == "user_templates" {
+		table = "templates"
+	}
+	reply(w, 200, object{table: data, "total": total})
+}

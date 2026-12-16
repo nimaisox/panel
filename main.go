@@ -112,6 +112,10 @@ func handler(target *url.URL, root *os.Root, prefix string) http.Handler {
 				return
 			}
 		}
+		if target == nil {
+			http.NotFound(w, r)
+			return
+		}
 		proxy.ServeHTTP(w, r)
 	})
 }
@@ -120,6 +124,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP address")
 	upstream := flag.String("backend", "http://127.0.0.1:8000", "Python origin")
 	dir := flag.String("dashboard", "", "optional compiled dashboard directory")
+	sqlite := flag.String("sqlite", "", "standalone read-only SQLite panel database")
 	flag.Parse()
 	target, err := url.Parse(*upstream)
 	if err != nil || target.Hostname() == "" || target.User != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == *listen || target.RawQuery != "" || target.Fragment != "" || target.Path != "" && target.Path != "/" {
@@ -140,7 +145,16 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	srv := &http.Server{Addr: *listen, Handler: handler(target, root, prefix), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+	var app http.Handler = handler(target, root, prefix)
+	if *sqlite != "" {
+		p, e := openPanel(*sqlite)
+		if e != nil {
+			log.Fatal(e)
+		}
+		defer p.db.Close()
+		app = p.routes(handler(nil, root, prefix))
+	}
+	srv := &http.Server{Addr: *listen, Handler: app, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
