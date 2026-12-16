@@ -16,7 +16,7 @@ func (p *panel) profile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503)
 		return
 	}
-	reply(w, 200, object{"id": id, "username": name, "status": "active", "is_disabled": false, "used_traffic": used, "data_limit": limit, "total_users": total, "role": object{"id": roleID, "name": role, "is_owner": true}})
+	reply(w, 200, object{"id": id, "username": name, "status": "active", "is_disabled": false, "is_limited": false, "used_traffic": used, "data_limit": limit, "total_users": total, "role": object{"id": roleID, "name": role, "is_owner": true}})
 }
 
 func (p *panel) stats(w http.ResponseWriter, r *http.Request) {
@@ -25,15 +25,15 @@ func (p *panel) stats(w http.ResponseWriter, r *http.Request) {
 	args := []any{}
 	if name := r.URL.Query().Get("admin_username"); name != "" {
 		var id int64
-		if err := p.db.QueryRowContext(r.Context(), "SELECT id,used_traffic FROM admins WHERE username=?", name).Scan(&id, &traffic); err != nil {
+		if err := p.db.QueryRowContext(r.Context(), "SELECT id,used_traffic FROM admins WHERE username=$1", name).Scan(&id, &traffic); err != nil {
 			fail(w, 404)
 			return
 		}
-		where = " WHERE admin_id=?"
+		where = " WHERE admin_id=$1"
 		args = append(args, id)
 	}
 	var total, online, active, hold, disabled, expired, limited, up, down int64
-	err := p.db.QueryRowContext(r.Context(), `SELECT count(*),count(*) FILTER(WHERE julianday(online_at)>julianday('now','-2 minutes')),
+	err := p.db.QueryRowContext(r.Context(), `SELECT count(*),count(*) FILTER(WHERE online_at>CURRENT_TIMESTAMP-interval '2 minutes'),
  count(*) FILTER(WHERE status='active'),count(*) FILTER(WHERE status='on_hold'),count(*) FILTER(WHERE status='disabled'),
  count(*) FILTER(WHERE status='expired'),count(*) FILTER(WHERE status='limited'),
  coalesce((SELECT uplink FROM system LIMIT 1),0),coalesce((SELECT downlink FROM system LIMIT 1),0) FROM users`+where, args...).Scan(&total, &online, &active, &hold, &disabled, &expired, &limited, &up, &down)
@@ -56,7 +56,7 @@ func (p *panel) stats(w http.ResponseWriter, r *http.Request) {
 
 func (p *panel) inbounds(w http.ResponseWriter, r *http.Request) {
 	var tags []byte
-	if err := p.db.QueryRowContext(r.Context(), "SELECT json_group_array(tag) FROM (SELECT tag FROM inbounds ORDER BY tag)").Scan(&tags); err != nil {
+	if err := p.db.QueryRowContext(r.Context(), "SELECT coalesce(json_agg(tag),'[]') FROM (SELECT tag FROM inbounds ORDER BY tag) tags").Scan(&tags); err != nil {
 		fail(w, 503)
 		return
 	}
@@ -73,14 +73,14 @@ func (p *panel) simple(table, col string) http.HandlerFunc {
 }
 
 func (p *panel) groups(w http.ResponseWriter, r *http.Request) {
-	p.list(w, r, "groups", "name", `'id',id,'name',name,'is_disabled',json(CASE WHEN is_disabled THEN 'true' ELSE 'false' END),
+	p.list(w, r, "groups", "name", `'id',id,'name',name,'is_disabled',is_disabled,
  'total_users',(SELECT count(*) FROM users_groups_association WHERE groups_id=groups.id),
- 'inbound_tags',json((SELECT json_group_array(i.tag) FROM inbounds i JOIN inbounds_groups_association g ON g.inbound_id=i.id WHERE g.group_id=groups.id))`)
+ 'inbound_tags',((SELECT coalesce(json_agg(i.tag),'[]') FROM inbounds i JOIN inbounds_groups_association g ON g.inbound_id=i.id WHERE g.group_id=groups.id))`)
 }
 
 func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields string) {
 	q := r.URL.Query()
-	conditions := []string{"1"}
+	conditions := []string{"TRUE"}
 	args := []any{}
 	item := r.PathValue("id")
 	if item != "" {
@@ -109,7 +109,7 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 		conditions = append(conditions, strings.TrimSuffix(filter, "s")+" IN (?"+strings.Repeat(",?", len(values)-1)+")")
 	}
 	if search := q.Get("search"); search != "" {
-		conditions = append(conditions, "instr(lower("+col+"),lower(?))>0")
+		conditions = append(conditions, "strpos(lower("+col+"),lower(?))>0")
 		args = append(args, search)
 	}
 	order := []string{}
@@ -125,7 +125,7 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 		order = append(order, field)
 	}
 	order = append(order, "id")
-	limit, offset := -1, 0
+	limit, offset := 2147483647, 0
 	if q.Get("all") != "true" {
 		for k, dest := range map[string]*int{"offset": &offset, "limit": &limit} {
 			if q.Has(k) {
@@ -146,11 +146,11 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 	}
 	defer tx.Rollback()
 	var total int
-	if err = tx.QueryRowContext(r.Context(), "SELECT count(*)"+from, args...).Scan(&total); err != nil {
+	if err = tx.QueryRowContext(r.Context(), bind("SELECT count(*)"+from), args...).Scan(&total); err != nil {
 		fail(w, 503)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), "SELECT json_object("+fields+")"+from+" ORDER BY "+strings.Join(order, ",")+" LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	rows, err := tx.QueryContext(r.Context(), bind("SELECT json_build_object("+fields+")"+from+" ORDER BY "+strings.Join(order, ",")+" LIMIT ? OFFSET ?"), append(args, limit, offset)...)
 	if err != nil {
 		fail(w, 503)
 		return
@@ -177,8 +177,27 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 		reply(w, 200, data[0])
 		return
 	}
-	if table == "user_templates" {
+	countKey := "total"
+	simple := strings.HasSuffix(r.URL.Path, "/simple")
+	switch table {
+	case "user_templates":
+		if !simple {
+			reply(w, 200, data)
+			return
+		}
 		table = "templates"
+	case "admin_roles":
+		table = "roles"
+	case "client_templates":
+		table = "templates"
+		if !simple {
+			countKey = "count"
+		}
+	case "core_configs":
+		table = "cores"
+		if !simple {
+			countKey = "count"
+		}
 	}
-	reply(w, 200, object{table: data, "total": total})
+	reply(w, 200, object{table: data, countKey: total})
 }

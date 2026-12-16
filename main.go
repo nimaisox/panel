@@ -9,8 +9,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"os/signal"
 	"path"
@@ -81,14 +79,7 @@ func cache(w http.ResponseWriter, name string) {
 	}
 }
 
-func handler(target *url.URL, root *os.Root, prefix string) http.Handler {
-	proxy := &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
-		p.SetURL(target)
-		p.Out.Host = p.In.Host
-		p.SetXForwarded()
-		p.Out.Header.Del("X-Real-IP")
-		p.Out.Header.Del("CF-Connecting-IP")
-	}}
+func handler(root *os.Root, prefix string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" || r.Method == "HEAD" {
 			p := r.URL.Path
@@ -97,7 +88,7 @@ func handler(target *url.URL, root *os.Root, prefix string) http.Handler {
 				w.Header().Set("Content-Type", "application/json")
 				w.Write([]byte(`{"status":"ok"}`))
 				return
-			case p == "/" && os.Getenv("HOME_PAGE_TEMPLATE") == "" && os.Getenv("CUSTOM_TEMPLATES_DIRECTORY") == "":
+			case p == "/":
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Write(home)
 				return
@@ -112,23 +103,50 @@ func handler(target *url.URL, root *os.Root, prefix string) http.Handler {
 				return
 			}
 		}
-		if target == nil {
-			http.NotFound(w, r)
-			return
-		}
-		proxy.ServeHTTP(w, r)
+		http.NotFound(w, r)
+
 	})
 }
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP address")
-	upstream := flag.String("backend", "http://127.0.0.1:8000", "Python origin")
 	dir := flag.String("dashboard", "", "optional compiled dashboard directory")
-	sqlite := flag.String("sqlite", "", "standalone read-only SQLite panel database")
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = strings.Replace(os.Getenv("SQLALCHEMY_DATABASE_URL"), "postgresql+asyncpg://", "postgresql://", 1)
+	}
+	write := flag.Bool("write", false, "allow offline user and group edits")
+	initOwner := flag.String("init-owner", "", "create new database with this owner")
 	flag.Parse()
-	target, err := url.Parse(*upstream)
-	if err != nil || target.Hostname() == "" || target.User != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == *listen || target.RawQuery != "" || target.Fragment != "" || target.Path != "" && target.Path != "/" {
-		log.Fatal("invalid backend origin")
+	if dsn == "" {
+		log.Fatal("missing DATABASE_URL")
+	}
+	if *initOwner != "" {
+		if e := initialize(dsn, *initOwner, os.Getenv("PANEL_OWNER_PASSWORD")); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+	var err error
+	if dir := os.Getenv("CUSTOM_TEMPLATES_DIRECTORY"); dir != "" || os.Getenv("HOME_PAGE_TEMPLATE") != "" {
+		name := os.Getenv("HOME_PAGE_TEMPLATE")
+		if name == "" {
+			name = "home/index.html"
+		}
+		if dir == "" {
+			dir = "app/templates"
+		}
+		root, e := os.OpenRoot(dir)
+		if e != nil {
+			log.Fatal(e)
+		}
+		data, e := root.ReadFile(name)
+		root.Close()
+		if e == nil {
+			home = data
+		} else if !errors.Is(e, fs.ErrNotExist) || name != "home/index.html" {
+			log.Fatal(e)
+		}
 	}
 	prefix := "/" + strings.Trim(os.Getenv("DASHBOARD_PATH"), "/") + "/"
 	if prefix == "//" {
@@ -145,15 +163,12 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	var app http.Handler = handler(target, root, prefix)
-	if *sqlite != "" {
-		p, e := openPanel(*sqlite)
-		if e != nil {
-			log.Fatal(e)
-		}
-		defer p.db.Close()
-		app = p.routes(handler(nil, root, prefix))
+	p, e := connectPanel(dsn, *write)
+	if e != nil {
+		log.Fatal(e)
 	}
+	defer p.db.Close()
+	app := p.routes(handler(root, prefix))
 	srv := &http.Server{Addr: *listen, Handler: app, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

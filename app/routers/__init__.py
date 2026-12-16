@@ -7,7 +7,6 @@ from . import (
     client_template,
     core,
     group,
-    home,
     host,
     hwid,
     node,
@@ -23,7 +22,6 @@ from . import (
 api_router = APIRouter()
 
 routers = [
-    home.router,
     admin.router,
     api_key.router,
     admin_role.router,

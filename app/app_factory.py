@@ -379,6 +379,10 @@ def create_app() -> FastAPI:
 
         dashboard.setup_dashboard(app)
         app.include_router(api_router)
+        # Keep the legacy container health probe during the backend migration.
+        @app.get("/health", include_in_schema=False)
+        async def health():
+            return {"status": "ok"}
 
     if runtime_settings.role.runs_node:
         from app.node import worker as node_worker  # noqa: F401

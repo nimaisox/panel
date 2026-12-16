@@ -8,13 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	_ "github.com/mattn/go-sqlite3"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -22,6 +19,7 @@ type object = map[string]any
 type panel struct {
 	db    *sql.DB
 	slots chan struct{}
+	write bool
 }
 type identity struct {
 	jwt.RegisteredClaims
@@ -30,24 +28,6 @@ type identity struct {
 	Binding string `json:"binding"`
 }
 
-func openPanel(filename string) (*panel, error) {
-	path, err := filepath.Abs(filename)
-	if err != nil {
-		return nil, err
-	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_query_only=1&_busy_timeout=3000"}
-	db, err := sql.Open("sqlite3", uri.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(8)
-	p := &panel{db, make(chan struct{}, 4)}
-	if _, err = p.key(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return p, nil
-}
 func (p *panel) key() ([]byte, error) {
 	var key []byte
 	err := p.db.QueryRow("SELECT secret_key FROM jwt ORDER BY id LIMIT 1").Scan(&key)
@@ -76,7 +56,7 @@ func fail(w http.ResponseWriter, code int) {
 	reply(w, code, object{"detail": http.StatusText(code)})
 }
 
-const ownerSQL = ` FROM admins a JOIN admin_roles r ON r.id=a.role_id WHERE r.is_owner=1 AND a.status='active' AND a.username=? COLLATE BINARY`
+const ownerSQL = ` FROM admins a JOIN admin_roles r ON r.id=a.role_id WHERE r.is_owner AND a.status='active' AND a.username=$1`
 
 func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16384)
@@ -139,7 +119,7 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 		}
 		var hash string
 		var valid bool
-		err = p.db.QueryRowContext(r.Context(), `SELECT a.hashed_password, a.password_reset_at IS NULL OR julianday(a.password_reset_at)<=julianday(?,'unixepoch')`+ownerSQL+" AND a.id=?", c.IssuedAt.Unix(), c.Subject, c.ID).Scan(&hash, &valid)
+		err = p.db.QueryRowContext(r.Context(), `SELECT a.hashed_password, a.password_reset_at IS NULL OR a.password_reset_at<=to_timestamp($2)`+ownerSQL+" AND a.id=$3", c.Subject, c.IssuedAt.Unix(), c.ID).Scan(&hash, &valid)
 		if err != nil || !valid || !hmac.Equal([]byte(binding(key, hash)), []byte(c.Binding)) {
 			fail(w, 401)
 			return
@@ -151,6 +131,8 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 
 func (p *panel) routes(public http.Handler) http.Handler {
 	mux := http.NewServeMux()
+	p.userRoutes(mux)
+	p.catalog(mux)
 	mux.HandleFunc("POST /api/admin/token", p.login)
 	mux.HandleFunc("GET /api/admin", p.protected(p.profile))
 	mux.HandleFunc("GET /api/system", p.protected(p.stats))
@@ -159,7 +141,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/groups", p.protected(p.groups))
 	mux.HandleFunc("GET /api/group/{id}", p.protected(p.groups))
 	mux.HandleFunc("GET /api/inbounds", p.protected(p.inbounds))
-	for table, col := range map[string]string{"users": "username", "admins": "username", "groups": "name", "nodes": "name", "user_templates": "name"} {
+	for table, col := range map[string]string{"users": "username", "admins": "username", "groups": "name", "nodes": "name"} {
 		mux.HandleFunc("GET /api/"+table+"/simple", p.protected(p.simple(table, col)))
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 501) })

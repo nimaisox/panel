@@ -1,0 +1,12 @@
+**
+!*.go
+!go.mod
+!go.sum
+!schema.sql
+!app/templates/home/index.html
+!dashboard/
+!dashboard/**
+dashboard/node_modules
+dashboard/build
+dashboard/.env*
+dashboard/.git
