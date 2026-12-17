@@ -64,7 +64,6 @@ func (p *panel) activateUsers(ctx context.Context) error {
 	return err
 }
 
- 
 // Quota enforcement mirrors the Python review job. Expiration is processed first,
 // so a user whose time and traffic limits are both exhausted becomes expired.
 func (p *panel) limitUsers(ctx context.Context) error {
@@ -79,7 +78,6 @@ func (p *panel) limitUsers(ctx context.Context) error {
  ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision`)
 	return err
 }
-
 
 // processOnHoldTimeouts applies the configured action to users that never came
 // online before their on-hold timeout. Online users are activated by activateUsers
@@ -144,7 +142,6 @@ func (p *panel) processOnHoldTimeouts(ctx context.Context) error {
 	}
 	return tx.Commit()
 }
-
 
 // resetPeriodicUsage mirrors the day/week/month/year reset strategies. The reset
 // log and traffic/status changes share one transaction with the node-sync queue.
