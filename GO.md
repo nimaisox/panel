@@ -95,7 +95,8 @@
 - مسیرهای میزبان به Go منتقل شده‌اند. اجرای نسخهٔ قدیمی Python از همین شاخه دیگر این APIها را فراهم نمی‌کند.
 - فهرست، جزئیات، ایجاد، ویرایش و حذف نقش‌ها منتقل شده است. نقش مالک قابل ویرایش نیست، نقش‌های پیش‌فرض قابل حذف نیستند و نقش دارای مدیر تخصیص‌یافته حذف نمی‌شود.
 - مدیریت کلیدهای API شامل ایجاد، فهرست، مشاهده، ویرایش، چرخش، حذف و حذف گروهی منتقل شده است. کلید خام فقط هنگام ایجاد یا چرخش برگردانده می‌شود و هش کلید هرگز در پاسخ API نمایش داده نمی‌شود.
-- ورود مدیران غیرمالک، CRUD کامل مدیران، اعمال Scope=own با فیلتر سطری سراسری، راه‌اندازی و ارتقای هستهٔ نود، اعمال سقف مصرف خود نود، برنامهٔ بعدی و بازنشانی دوره‌ای، کارهای زمان‌بندی‌شده و برخی عملیات داشبورد هنوز کامل نیستند. مسیرهای پیاده‌نشدهٔ API ممکن است ۵۰۱ بدهند.
+- ورود مدیران غیرمالک و بررسی مجوزهای Resource/Action بر اساس نقش منتقل شده است. نقش‌هایی که Scope=own دارند تا زمان پیاده‌سازی فیلتر سطری در تمام Handlerها به‌صورت محافظه‌کارانه رد می‌شوند؛ Scope=all قابل استفاده است.
+- CRUD کامل مدیران، مدیریت کلیدهای API برای مدیران غیرمالک، اعمال Scope=own با فیلتر سطری سراسری، راه‌اندازی و ارتقای هستهٔ نود، اعمال سقف مصرف خود نود، برنامهٔ بعدی و بازنشانی دوره‌ای، کارهای زمان‌بندی‌شده و برخی عملیات داشبورد هنوز کامل نیستند. مسیرهای پیاده‌نشدهٔ API ممکن است ۵۰۱ بدهند.
 
 ## اشتراک‌ها
 
@@ -124,4 +125,4 @@
 
 ### API key permissions
 
-Go API authentication currently accepts active API keys only when their owning account is an active owner. Keys with `inherit_permissions=true` use the owner's current role permissions. Custom keys (`inherit_permissions=false`) are restricted to validated resource/action grants in `api_keys.permissions`; unknown routes, resources, actions, malformed scopes and missing grants are denied. `scope=1` is schema-valid but denied at request time until all corresponding handlers enforce per-owner row filtering; only `scope=2` is currently usable for scoped grants. API-key create/update/rotate operations are blocked when the request itself is authenticated by an API key to prevent privilege escalation. API-key management is currently owner-session only; non-owner admin sessions are not yet migrated.
+Go API authentication currently accepts active API keys only when their owning account is an active owner. Keys with `inherit_permissions=true` use the owner's current role permissions. Custom keys (`inherit_permissions=false`) are restricted to validated resource/action grants in `api_keys.permissions`; unknown routes, resources, actions, malformed scopes and missing grants are denied. `scope=1` is schema-valid but denied at request time until all corresponding handlers enforce per-owner row filtering; only `scope=2` is currently usable for scoped grants. API-key create/update/rotate operations are blocked when the request itself is authenticated by an API key to prevent privilege escalation. API-key management is currently owner-session only. Non-owner JWT sessions are now authenticated and checked against their role's resource/action grants; `scope=1` is denied until the corresponding data handlers implement owner-row filtering.
