@@ -57,14 +57,72 @@ func decodeAPIKeyInput(w http.ResponseWriter, r *http.Request) (apiKeyInput, boo
 		fail(w, http.StatusUnprocessableEntity)
 		return input, false
 	}
-	if len(input.Permissions) > 0 {
-		var permissions map[string]json.RawMessage
-		if json.Unmarshal(input.Permissions, &permissions) != nil || permissions == nil {
-			fail(w, http.StatusUnprocessableEntity)
-			return input, false
-		}
+	if len(input.Permissions) > 0 && !validateAPIKeyPermissions(input.Permissions) {
+		fail(w, http.StatusUnprocessableEntity)
+		return input, false
 	}
 	return input, true
+}
+
+
+func validateAPIKeyPermissions(raw json.RawMessage) bool {
+	var permissions map[string]json.RawMessage
+	if json.Unmarshal(raw, &permissions) != nil || permissions == nil {
+		return false
+	}
+	allowed := map[string]map[string]bool{
+		"users": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reset_usage": true, "revoke_sub": true, "set_owner": true, "activate_next_plan": true},
+		"admins": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reset_usage": true, "passkeys": true},
+		"nodes": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reconnect": true, "update_core": true, "logs": true, "stats": true},
+		"groups": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"hosts": {"create": true, "read": true, "update": true},
+		"templates": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"client_templates": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"cores": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"settings": {"read": true, "read_general": true, "update": true},
+		"system": {"read": true},
+		"hwids": {"read": true, "delete": true},
+		"admin_roles": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"api_keys": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+	}
+	for resource, rawActions := range permissions {
+		if rawActions == nil || string(rawActions) == "null" {
+			continue
+		}
+		actions := allowed[resource]
+		if actions == nil {
+			return false
+		}
+		var values map[string]json.RawMessage
+		if json.Unmarshal(rawActions, &values) != nil || values == nil {
+			return false
+		}
+		for action, value := range values {
+			if !actions[action] {
+				return false
+			}
+			if string(value) == "null" {
+				continue
+			}
+			var boolean bool
+			if json.Unmarshal(value, &boolean) == nil {
+				continue
+			}
+			var scoped map[string]json.RawMessage
+			if json.Unmarshal(value, &scoped) != nil || len(scoped) != 1 {
+				return false
+			}
+			rawScope, exists := scoped["scope"]
+			if !exists {
+				return false
+			}
+			var scope int
+			if json.Unmarshal(rawScope, &scope) != nil || scope < 0 || scope > 2 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func newAPIKey() (string, string, bool) {
@@ -115,8 +173,9 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden)
 		return
 	}
-	if input.AdminID != nil {
-		adminID = *input.AdminID
+	if input.AdminID != nil && *input.AdminID != adminID {
+		fail(w, http.StatusForbidden)
+		return
 	}
 	var exists bool
 	if err := p.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM admins WHERE id=$1)", adminID).Scan(&exists); err != nil {
@@ -296,6 +355,11 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	ownerID, err := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
+	if err != nil || ownerID <= 0 {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	var currentAdminID int64
 	var currentInherit bool
 	err = p.db.QueryRowContext(r.Context(), "SELECT admin_id,inherit_permissions FROM api_keys WHERE id=$1", id).
@@ -306,6 +370,10 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if currentAdminID != ownerID || (input.AdminID != nil && *input.AdminID != ownerID) {
+		fail(w, http.StatusForbidden)
 		return
 	}
 	if input.AdminID != nil {
