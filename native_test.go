@@ -482,7 +482,10 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	request("POST", "/api/admins/bulk/enable", bulkIDs, login.Token, http.StatusOK)
 	request("POST", "/api/admins/bulk/reset", bulkIDs, login.Token, http.StatusOK)
 	request("POST", "/api/admins/bulk/delete", bulkIDs, login.Token, http.StatusOK)
-	request("GET", "/api/admin/by-id/"+strconv.FormatInt(managerRecord.ID, 10), "", login.Token, http.StatusNotFound)
+	remainingAdmins := request("GET", "/api/admins?ids="+strconv.FormatInt(managerRecord.ID, 10), "", login.Token, http.StatusOK)
+	if !strings.Contains(remainingAdmins, `"total":0`) {
+		t.Fatalf("bulk deleted admin still appears: %s", remainingAdmins)
+	}
 }
 
 func TestValidateAPIKeyPermissions(t *testing.T) {
