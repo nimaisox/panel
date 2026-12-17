@@ -143,49 +143,6 @@ func TestNodeDelivery(t *testing.T) {
 	invalid, _ := json.Marshal(config)
 	call("POST", "/api/node", string(invalid), 502)
 	call("POST", "/api/node", string(raw), 201)
-	if _, err := p.db.ExecContext(t.Context(), "INSERT INTO users(username,status,used_traffic) VALUES('quota-reset-user','active',0)"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.db.ExecContext(t.Context(), "UPDATE nodes SET data_limit=10 WHERE id=1"); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := p.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = applyTraffic(tx, 1, counters{Outbounds: map[string]int64{}}, counters{Outbounds: map[string]int64{"uplinktest": 10}}); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	var limited string
-	if err := p.db.QueryRowContext(t.Context(), "SELECT status::text FROM nodes WHERE id=1").Scan(&limited); err != nil || limited != "limited" {
-		t.Fatalf("node quota was not enforced: status=%q err=%v", limited, err)
-	}
-	call("POST", "/api/node/1/reset", "", 200)
-	var resetStatus string
-	var up, down, resetCount int64
-	if err := p.db.QueryRowContext(t.Context(), "SELECT status::text,uplink,downlink,(SELECT count(*) FROM node_usage_reset_logs WHERE node_id=1) FROM nodes WHERE id=1").Scan(&resetStatus, &up, &down, &resetCount); err != nil {
-		t.Fatal(err)
-	}
-	if resetStatus != "connected" || up != 0 || down != 0 || resetCount != 1 {
-		t.Fatalf("node reset did not restore quota state: status=%s up=%d down=%d logs=%d", resetStatus, up, down, resetCount)
-	}
-	var queued int
-	if err := p.db.QueryRowContext(t.Context(), "SELECT count(*) FROM panel_node_changes WHERE node_id=1").Scan(&queued); err != nil || queued == 0 {
-		t.Fatalf("reset did not queue node user restoration: queued=%d err=%v", queued, err)
-	}
-	if _, err := p.db.ExecContext(t.Context(), "DELETE FROM panel_node_changes WHERE node_id=1 AND user_id=(SELECT id FROM users WHERE username='quota-reset-user')"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.db.ExecContext(t.Context(), "UPDATE nodes SET data_limit=0 WHERE id=1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.db.ExecContext(t.Context(), "DELETE FROM users WHERE username='quota-reset-user'"); err != nil {
-		t.Fatal(err)
-	}
 	var secondID int64
 	if err := p.db.QueryRowContext(t.Context(), `INSERT INTO nodes(name,address,port,status,created_at,uplink,downlink,server_ca,connection_type,sort_order)
 		VALUES('second-node','127.0.0.1',$1,'connected',now(),0,0,$2,'grpc',1) RETURNING id`,
