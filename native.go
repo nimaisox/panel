@@ -218,15 +218,19 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		resource = "admins"
 	case strings.HasPrefix(path, "/api/users"), strings.HasPrefix(path, "/api/user/"), path == "/api/user":
 		resource = "users"
+	// These bulk user operations share the /admins route prefix but must be
+	// authorized against user permissions, not administrator permissions.
+	case path == "/api/admins/bulk/users" || strings.HasPrefix(path, "/api/admins/bulk/users/"):
+		resource = "users"
 	case strings.HasPrefix(path, "/api/admins"), strings.HasPrefix(path, "/api/admin/"):
 		resource = "admins"
-	case strings.HasPrefix(path, "/api/groups"), strings.HasPrefix(path, "/api/group/"):
+	case strings.HasPrefix(path, "/api/groups"), strings.HasPrefix(path, "/api/group/"), path == "/api/group":
 		resource = "groups"
-	case strings.HasPrefix(path, "/api/nodes"), strings.HasPrefix(path, "/api/node/"):
+	case strings.HasPrefix(path, "/api/nodes"), strings.HasPrefix(path, "/api/node/"), path == "/api/node":
 		resource = "nodes"
-	case strings.HasPrefix(path, "/api/hosts"), strings.HasPrefix(path, "/api/host/"):
+	case strings.HasPrefix(path, "/api/hosts"), strings.HasPrefix(path, "/api/host/"), path == "/api/host":
 		resource = "hosts"
-	case strings.HasPrefix(path, "/api/cores"), strings.HasPrefix(path, "/api/core/"):
+	case strings.HasPrefix(path, "/api/cores"), strings.HasPrefix(path, "/api/core/"), path == "/api/core":
 		resource = "cores"
 	case strings.HasPrefix(path, "/api/user_templates"), strings.HasPrefix(path, "/api/user_template/"):
 		resource = "templates"
@@ -244,7 +248,9 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		return apiPermission{}, false
 	}
 	action := "read"
-	if strings.HasSuffix(path, "/simple") {
+	if path == "/api/settings/general" {
+		action = "read_general"
+	} else if strings.HasSuffix(path, "/simple") {
 		action = "read_simple"
 	} else {
 		switch r.Method {

@@ -276,6 +276,16 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 		want        bool
 	}{
 		{"allowed simple read", "/api/users/simple", "GET", `{"users":{"read_simple":true}}`, true},
+		{"group create singular route", "/api/group", "POST", `{"groups":{"create":true}}`, true},
+		{"group update singular route", "/api/group/3", "PUT", `{"groups":{"update":true}}`, true},
+		{"node create singular route", "/api/node", "POST", `{"nodes":{"create":true}}`, true},
+		{"host create singular route", "/api/host", "POST", `{"hosts":{"create":true}}`, true},
+		{"core create singular route", "/api/core", "POST", `{"cores":{"create":true}}`, true},
+		{"bulk user disable uses user permission", "/api/admins/bulk/users/disable", "POST", `{"users":{"update":true}}`, true},
+		{"bulk user activate uses user permission", "/api/admins/bulk/users/activate", "POST", `{"users":{"update":true}}`, true},
+		{"bulk user delete uses user permission", "/api/admins/bulk/users", "DELETE", `{"users":{"delete":true}}`, true},
+		{"bulk user disable not granted by admin permission", "/api/admins/bulk/users/disable", "POST", `{"admins":{"update":true}}`, false},
+		{"settings general uses dedicated read permission", "/api/settings/general", "GET", `{"settings":{"read_general":true}}`, true},
 		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
 		{"allowed own scope with row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, true},
 		{"admin own scope list", "/api/admins", "GET", `{"admins":{"read":{"scope":1}}}`, true},
