@@ -183,9 +183,13 @@ func applyTraffic(tx *sql.Tx, id int64, prev, next counters) error {
 	}
 	var limited bool
 	err = tx.QueryRow("UPDATE nodes SET status='limited',last_status_change=now() WHERE id=$1 AND status='connected' AND data_limit>0 AND uplink+downlink>=data_limit RETURNING true", id).Scan(&limited)
-	if err != nil && err != sql.ErrNoRows { return err }
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
 	if limited {
-		if _, err = tx.Exec("INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision", id); err != nil { return err }
+		if _, err = tx.Exec("INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision", id); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec("UPDATE system SET uplink=uplink+$1,downlink=downlink+$2", up, down); err != nil {
 		return err

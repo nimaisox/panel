@@ -273,7 +273,11 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		action = "update_core"
 	}
 	if strings.Contains(path, "/reset") {
-		if resource == "nodes" { action = "update" } else { action = "reset_usage" }
+		if resource == "nodes" {
+			action = "update"
+		} else {
+			action = "reset_usage"
+		}
 	}
 	if strings.Contains(path, "/bulk/disable") || strings.Contains(path, "/bulk/enable") ||
 		strings.Contains(path, "/bulk/users/disable") || strings.Contains(path, "/bulk/users/activate") {

@@ -330,8 +330,12 @@ func (p *panel) registerNode(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422)
 		return
 	}
-	if v.Reset == "" { v.Reset = "no_reset" }
-	if v.Reset == "no_reset" && v.ResetTime == 0 { v.ResetTime = -1 }
+	if v.Reset == "" {
+		v.Reset = "no_reset"
+	}
+	if v.Reset == "no_reset" && v.ResetTime == 0 {
+		v.ResetTime = -1
+	}
 	var exists bool
 	if err := p.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM core_configs WHERE id=$1 AND type='xray')", v.Core).Scan(&exists); err != nil || !exists {
 		fail(w, 422)
@@ -360,29 +364,62 @@ func (p *panel) registerNode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) resetNodeUsage(w http.ResponseWriter, r *http.Request) {
-	if !p.write { fail(w, http.StatusServiceUnavailable); return }
+	if !p.write {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	id, ok := parseID(r.PathValue("nodeID"))
-	if !ok { fail(w, http.StatusUnprocessableEntity); return }
+	if !ok {
+		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
 	tx, err := p.db.BeginTx(r.Context(), nil)
-	if err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	defer tx.Rollback()
 	var status string
 	var uplink, downlink int64
 	err = tx.QueryRowContext(r.Context(), "SELECT status::text,uplink,downlink FROM nodes WHERE id=$1 FOR UPDATE", id).Scan(&status, &uplink, &downlink)
-	if errors.Is(err, sql.ErrNoRows) { fail(w, http.StatusNotFound); return }
-	if err != nil { fail(w, http.StatusServiceUnavailable); return }
-	if status == "limited" && !p.nodeSync {
-		reply(w, http.StatusNotImplemented, object{"detail":"Resetting a limited node requires -sync-nodes"})
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound)
 		return
 	}
-	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_usage_reset_logs(created_at,node_id,uplink,downlink) VALUES(now(),$1,$2,$3)", id, uplink, downlink); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if status == "limited" && !p.nodeSync {
+		reply(w, http.StatusNotImplemented, object{"detail": "Resetting a limited node requires -sync-nodes"})
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_usage_reset_logs(created_at,node_id,uplink,downlink) VALUES(now(),$1,$2,$3)", id, uplink, downlink); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	if status == "limited" {
-		if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET uplink=0,downlink=0,status='connected',last_status_change=now() WHERE id=$1", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
-		if _, err = tx.ExecContext(r.Context(), "INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
-	} else if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET uplink=0,downlink=0 WHERE id=$1", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
-	if err = tx.Commit(); err != nil { fail(w, http.StatusServiceUnavailable); return }
+		if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET uplink=0,downlink=0,status='connected',last_status_change=now() WHERE id=$1", id); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		if _, err = tx.ExecContext(r.Context(), "INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision", id); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+	} else if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET uplink=0,downlink=0 WHERE id=$1", id); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	var raw []byte
-	if err = p.db.QueryRowContext(r.Context(), "SELECT "+nodeJSON+" FROM nodes n WHERE n.id=$1", id).Scan(&raw); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if err = p.db.QueryRowContext(r.Context(), "SELECT "+nodeJSON+" FROM nodes n WHERE n.id=$1", id).Scan(&raw); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	reply(w, http.StatusOK, json.RawMessage(raw))
 }
 
