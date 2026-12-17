@@ -721,7 +721,6 @@ func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, object{"admins": items, "total": total})
 }
 
-
 func (p *panel) resetAdminUsage(w http.ResponseWriter, r *http.Request) {
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
