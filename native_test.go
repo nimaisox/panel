@@ -32,7 +32,7 @@ func TestStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec("UPDATE admins SET hashed_password=$1", string(hash))
-	exec("INSERT INTO admins(username,role_id,created_at,hashed_password) VALUES('limited',2,now(),$1)", string(hash))
+	exec("INSERT INTO admins(username,role_id,created_at,hashed_password) VALUES('limited',2,now(),$1),('operator',3,now(),$1)", string(hash))
 	exec(`INSERT INTO users(id,username,admin_id,status,online_at,used_traffic) VALUES(1,'alice',1,'active',now(),0),(2,'bob',1,'expired',NULL,0);
  UPDATE system SET uplink=42,downlink=23;
  INSERT INTO groups(id,name,is_disabled) VALUES(3,'trial',false);
@@ -78,6 +78,16 @@ func TestStandalone(t *testing.T) {
 	}
 	token = limitedLogin.Token
 	request("/api/groups", "", 200)
+	request("/api/admin/token", "username=operator&password=example", 200)
+	var operatorLogin struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal([]byte(request("/api/admin/token", "username=operator&password=example", 200)), &operatorLogin); err != nil || operatorLogin.Token == "" {
+		t.Fatal("operator admin login")
+	}
+	token = operatorLogin.Token
+	request("/api/groups", "", 403)
+	request("/api/users", "", 403)
 	request("/api/admin/token", "username=admin&password=wrong", 401)
 	var login struct {
 		Token string `json:"access_token"`
