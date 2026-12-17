@@ -63,6 +63,7 @@ func (p *panel) nodeRoutes(m *http.ServeMux) {
 	for _, path := range []string{"realtime_stats", "outbounds_latency", "online_stats/{userID}", "online_stats/{userID}/ip"} {
 		get("/{nodeID}/"+path, p.nodeRead)
 	}
+	m.HandleFunc("PUT /api/nodes/order", p.protected(p.nodeOrder))
 	if p.nodeSync {
 		m.HandleFunc("PUT /api/node/{nodeID}/sync", p.protected(p.syncNode))
 		m.HandleFunc("POST /api/node/{nodeID}/reconnect", p.protected(p.reconnect))
@@ -121,13 +122,24 @@ func (p *panel) nodes(w http.ResponseWriter, r *http.Request) {
 			*n = v
 		}
 	}
+	var idsArg, statusesArg any
+	if len(ids) > 0 {
+		idsArg = ids
+	}
+	if len(q["status"]) > 0 {
+		statusesArg = q["status"]
+	}
+	if enabled := q.Get("enabled"); enabled != "" && enabled != "true" && enabled != "false" {
+		fail(w, 422)
+		return
+	}
 	var raw []byte
 	err := p.db.QueryRowContext(r.Context(), `WITH selected AS (SELECT * FROM nodes WHERE
  ($1::bigint[] IS NULL OR id=ANY($1)) AND ($2::text[] IS NULL OR status::text=ANY($2))
- AND ($3::bigint=0 OR core_config_id=$3) AND (NOT $4 OR status!='disabled')
- AND strpos(lower(name),lower($5))>0)
+ AND ($3::bigint=0 OR coalesce(core_config_id,1)=$3) AND (NOT $4 OR status NOT IN ('disabled','limited'))
+ AND ($5='' OR strpos(lower(name),lower($5))>0 OR strpos(lower(coalesce(api_key,'')),lower($5))>0))
  SELECT json_build_object('total',(SELECT count(*) FROM selected),'nodes',coalesce(json_agg(`+nodeJSON+` ORDER BY n.sort_order,n.id),'[]'))
- FROM (SELECT * FROM selected ORDER BY sort_order,id LIMIT nullif($6::bigint,0) OFFSET $7) n`, ids, q["status"], core, q.Get("enabled") == "true", q.Get("search"), limit, offset).Scan(&raw)
+ FROM (SELECT * FROM selected ORDER BY sort_order,id LIMIT nullif($6::bigint,0) OFFSET $7) n`, idsArg, statusesArg, core, q.Get("enabled") == "true", q.Get("search"), limit, offset).Scan(&raw)
 	if err != nil {
 		fail(w, 503)
 		return
@@ -384,3 +396,72 @@ func (p *panel) reconnect(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, object{})
 }
+
+func (p *panel) nodeOrder(w http.ResponseWriter, r *http.Request) {
+	if !p.write {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	var input struct {
+		OrderedIDs []int64 `json:"ordered_ids"`
+	}
+	if !decode(w, r, &input) || len(input.OrderedIDs) == 0 || len(input.OrderedIDs) > 1000 {
+		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
+	seen := make(map[int64]bool, len(input.OrderedIDs))
+	for _, id := range input.OrderedIDs {
+		if id <= 0 || seen[id] {
+			fail(w, http.StatusUnprocessableEntity)
+			return
+		}
+		seen[id] = true
+	}
+	tx, err := p.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(r.Context(), "SELECT id,sort_order FROM nodes WHERE id=ANY($1) ORDER BY id FOR UPDATE", input.OrderedIDs)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	type nodeOrderSlot struct {
+		id int64
+		order int
+	}
+	slots := make([]nodeOrderSlot, 0, len(input.OrderedIDs))
+	for rows.Next() {
+		var slot nodeOrderSlot
+		if err = rows.Scan(&slot.id, &slot.order); err != nil {
+			rows.Close()
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		slots = append(slots, slot)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	rows.Close()
+	if len(slots) != len(input.OrderedIDs) {
+		fail(w, http.StatusNotFound)
+		return
+	}
+	for i, id := range input.OrderedIDs {
+		if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET sort_order=$1 WHERE id=$2", slots[i].order, id); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if tx.Commit() != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
