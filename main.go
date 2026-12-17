@@ -193,9 +193,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if p.nodeSync {
-		done := make(chan struct{})
-		go func() { defer close(done); p.runSync(ctx) }()
-		defer func() { stop(); <-done }()
+		done := make(chan struct{}, 2)
+		go func() { p.runSync(ctx); done <- struct{}{} }()
+		go func() { p.runExpiry(ctx); done <- struct{}{} }()
+		defer func() {
+			stop()
+			<-done
+			<-done
+		}()
 	}
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
