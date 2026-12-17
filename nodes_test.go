@@ -88,6 +88,62 @@ func (s *testNode) SyncUsersChunked(stream grpc.ClientStreamingServer[pb.UsersCh
 	return stream.SendAndClose(&pb.Empty{})
 }
 
+func TestNodeQuotaEnforcementAndManualReset(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "quotaowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err = p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+	var nodeID, userID int64
+	if err = p.db.QueryRow(`INSERT INTO nodes(name,address,port,status,connection_type,created_at,uplink,downlink,data_limit)
+ VALUES('quota-node','127.0.0.1',62051,'connected','grpc',now(),0,0,10) RETURNING id`).Scan(&nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.db.QueryRow(`INSERT INTO users(username,status,used_traffic,admin_id) VALUES('quota-user','active',0,1) RETURNING id`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := p.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = applyTraffic(tx, nodeID, counters{Outbounds: map[string]int64{}}, counters{Outbounds: map[string]int64{"uplinktest": 10}}); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err = p.db.QueryRow("SELECT status::text FROM nodes WHERE id=$1", nodeID).Scan(&status); err != nil || status != "limited" {
+		t.Fatalf("node quota status=%q err=%v", status, err)
+	}
+	req := httptest.NewRequest("POST", "/api/node/"+fmt.Sprint(nodeID)+"/reset", nil)
+	req.SetPathValue("nodeID", fmt.Sprint(nodeID))
+	res := httptest.NewRecorder()
+	p.resetNodeUsage(res, req)
+	if res.Code != 200 {
+		t.Fatalf("manual node reset: %d %s", res.Code, res.Body.String())
+	}
+	var uplink, downlink, logs, queued int64
+	if err = p.db.QueryRow(`SELECT uplink,downlink,(SELECT count(*) FROM node_usage_reset_logs WHERE node_id=$1),
+ (SELECT count(*) FROM panel_node_changes WHERE node_id=$1 AND user_id=$2) FROM nodes WHERE id=$1`, nodeID, userID).Scan(&uplink, &downlink, &logs, &queued); err != nil {
+		t.Fatal(err)
+	}
+	if uplink != 0 || downlink != 0 || logs != 1 || queued != 1 {
+		t.Fatalf("reset state uplink=%d downlink=%d logs=%d queued=%d", uplink, downlink, logs, queued)
+	}
+	if err = p.db.QueryRow("SELECT status::text FROM nodes WHERE id=$1", nodeID).Scan(&status); err != nil || status != "connected" {
+		t.Fatalf("node reset status=%q err=%v", status, err)
+	}
+}
+
 func TestNodeDelivery(t *testing.T) {
 	file := testDB(t)
 	if err := initialize(file, "owner", "sample-pass-1234"); err != nil {
