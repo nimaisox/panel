@@ -167,7 +167,12 @@ func (p *panel) modify(action string) http.HandlerFunc {
 		status := 200
 		if action != "create" {
 			f, arg := userFilter(r)
-			if tx.QueryRow("SELECT u.id FROM users u WHERE "+f+" FOR UPDATE", arg).Scan(&id) != nil {
+			args := []any{arg}
+			if r.PathValue("ownScope") == "true" {
+				f += " AND u.admin_id=$2"
+				args = append(args, mustAdminID(r))
+			}
+			if tx.QueryRow("SELECT u.id FROM users u WHERE "+f+" FOR UPDATE", args...).Scan(&id) != nil {
 				fail(w, 404)
 				return
 			}
@@ -219,7 +224,11 @@ func (p *panel) modify(action string) http.HandlerFunc {
 					fail(w, 422)
 					return
 				}
-				err = tx.QueryRow("INSERT INTO users(username,admin_id,proxy_settings,status,used_traffic) VALUES($1,(SELECT id FROM admins WHERE username=$2),$3,'active',0) RETURNING id", v.Username, r.PathValue("owner"), credentials()).Scan(&id)
+				if r.PathValue("ownScope") == "true" {
+					err = tx.QueryRow("INSERT INTO users(username,admin_id,proxy_settings,status,used_traffic) VALUES($1,$2,$3,'active',0) RETURNING id", v.Username, mustAdminID(r), credentials()).Scan(&id)
+				} else {
+					err = tx.QueryRow("INSERT INTO users(username,admin_id,proxy_settings,status,used_traffic) VALUES($1,(SELECT id FROM admins WHERE username=$2),$3,'active',0) RETURNING id", v.Username, r.PathValue("owner"), credentials()).Scan(&id)
+				}
 				if err != nil {
 					fail(w, 409)
 					return
