@@ -34,6 +34,9 @@ func (p *panel) runExpiry(ctx context.Context) {
 		if err := p.limitUsers(ctx); err != nil && ctx.Err() == nil {
 			log.Print("cannot limit users")
 		}
+		if err := p.processNextPlans(ctx); err != nil && ctx.Err() == nil {
+			log.Print("cannot activate next plans")
+		}
 		if err := p.processOnHoldTimeouts(ctx); err != nil && ctx.Err() == nil {
 			log.Print("cannot process on-hold timeouts")
 		}
