@@ -34,18 +34,19 @@ func (p *panel) bulkUsers(action string) http.HandlerFunc {
 			fail(w, http.StatusBadRequest)
 			return
 		}
-		if len(input.IDs) == 0 || len(input.IDs) > 500 {
+		if len(input.IDs) == 0 {
 			fail(w, http.StatusUnprocessableEntity)
 			return
 		}
 		seen := map[int64]bool{}
+		unique := make([]int64, 0, len(input.IDs))
 		for _, id := range input.IDs {
-			if id <= 0 || seen[id] {
-				fail(w, http.StatusUnprocessableEntity)
-				return
+			if !seen[id] {
+				unique = append(unique, id)
+				seen[id] = true
 			}
-			seen[id] = true
 		}
+		input.IDs = unique
 		if action == "set_owner" && input.AdminUsername == "" {
 			fail(w, http.StatusUnprocessableEntity)
 			return

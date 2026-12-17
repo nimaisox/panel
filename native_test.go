@@ -316,6 +316,8 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 		{"own scope by-username update", "/api/user/by-username/alice", "PUT", `{"users":{"update":{"scope":1}}}`, true},
 		{"own scope by-id delete", "/api/user/by-id/42", "DELETE", `{"users":{"delete":{"scope":1}}}`, true},
 		{"own scope by-id reset", "/api/user/by-id/42/reset", "POST", `{"users":{"reset_usage":{"scope":1}}}`, true},
+		{"own scope by-id next plan", "/api/user/by-id/42/active_next", "POST", `{"users":{"activate_next_plan":{"scope":1}}}`, true},
+		{"own scope next plan requires action", "/api/user/by-id/42/active_next", "POST", `{"users":{"update":{"scope":1}}}`, false},
 		{"own scope by-id revoke", "/api/user/by-id/42/revoke_sub", "POST", `{"users":{"revoke_sub":{"scope":1}}}`, true},
 		{"own scope disabled by-id", "/api/user/by-id/42/disabled", "PUT", `{"users":{"update":{"scope":1}}}`, true},
 		{"own scope unsupported group route denied", "/api/groups", "GET", `{"groups":{"read":{"scope":1}}}`, false},
@@ -345,6 +347,8 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 				"own scope by-username update":            "PUT /api/user/by-username/{username}",
 				"own scope by-id delete":                  "DELETE /api/user/by-id/{uid}",
 				"own scope by-id reset":                   "POST /api/user/by-id/{uid}/reset",
+				"own scope by-id next plan":               "POST /api/user/by-id/{uid}/active_next",
+				"own scope next plan requires action":     "POST /api/user/by-id/{uid}/active_next",
 				"own scope by-id revoke":                  "POST /api/user/by-id/{uid}/revoke_sub",
 				"own scope disabled by-id":                "PUT /api/user/by-id/{uid}/disabled",
 			}

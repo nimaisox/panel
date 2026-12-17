@@ -472,6 +472,9 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		case r.Method == http.MethodPost &&
 			(pattern == "POST /api/user/{username}/reset" || pattern == "POST /api/user/{username}/revoke_sub" ||
 				pattern == "POST /api/user/by-username/{username}/reset" || pattern == "POST /api/user/by-username/{username}/revoke_sub" ||
+				pattern == "POST /api/user/{username}/active_next" ||
+				pattern == "POST /api/user/by-username/{username}/active_next" ||
+				pattern == "POST /api/user/by-id/{uid}/active_next" ||
 				pattern == "POST /api/user/by-id/{uid}/reset" || pattern == "POST /api/user/by-id/{uid}/revoke_sub" ||
 				pattern == "POST /api/user/s/bulk/delete" || pattern == "POST /api/user/s/bulk/reset" ||
 				pattern == "POST /api/user/s/bulk/disable" || pattern == "POST /api/user/s/bulk/enable" ||

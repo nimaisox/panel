@@ -8,6 +8,10 @@ import (
 
 // Queue the removal in the same transaction as the status change.
 func (p *panel) expireUsers(ctx context.Context) error {
+	if !p.nodeSync {
+		_, err := p.db.ExecContext(ctx, "UPDATE users SET status='expired',last_status_change=now() WHERE status='active' AND expire<=now()")
+		return err
+	}
 	_, err := p.db.ExecContext(ctx, `WITH expired AS (
  UPDATE users SET status='expired',last_status_change=now()
  WHERE status='active' AND expire<=now()
@@ -81,6 +85,14 @@ func (p *panel) runExpiry(ctx context.Context) {
 }
 
 func (p *panel) activateUsers(ctx context.Context) error {
+	if !p.nodeSync {
+		_, err := p.db.ExecContext(ctx, `UPDATE users SET status='active',last_status_change=now(),
+ expire=CASE WHEN on_hold_expire_duration>0 THEN now()+make_interval(secs=>least(on_hold_expire_duration,2147483647)) ELSE NULL END,
+ on_hold_timeout=NULL,on_hold_expire_duration=NULL WHERE status='on_hold' AND
+ (online_at>=coalesce(edit_at,created_at) OR
+ (on_hold_timeout<=now() AND coalesce((SELECT general->>'on_hold_timeout_action' FROM settings LIMIT 1),'activate')='activate'))`)
+		return err
+	}
 	_, err := p.db.ExecContext(ctx, `WITH activated AS (
  UPDATE users SET status='active',last_status_change=now(),
  expire=CASE WHEN on_hold_expire_duration>0 THEN now()+make_interval(secs=>least(on_hold_expire_duration,2147483647)) ELSE NULL END,
@@ -99,6 +111,10 @@ func (p *panel) activateUsers(ctx context.Context) error {
 // Quota enforcement mirrors the Python review job. Expiration is processed first,
 // so a user whose time and traffic limits are both exhausted becomes expired.
 func (p *panel) limitUsers(ctx context.Context) error {
+	if !p.nodeSync {
+		_, err := p.db.ExecContext(ctx, "UPDATE users SET status='limited',last_status_change=now() WHERE status='active' AND data_limit>0 AND used_traffic>=data_limit")
+		return err
+	}
 	_, err := p.db.ExecContext(ctx, `WITH limited AS (
  UPDATE users SET status='limited',last_status_change=now()
  WHERE status='active' AND data_limit IS NOT NULL AND data_limit>0 AND used_traffic>=data_limit

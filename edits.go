@@ -188,6 +188,22 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			}
 			w.WriteHeader(204)
 			return
+		case "active_next":
+			if err = p.applyNextPlanTx(r.Context(), tx, id, true); err != nil {
+				if err == sql.ErrNoRows {
+					reply(w, 404, object{"detail": "User doesn't have next plan"})
+				} else {
+					fail(w, 503)
+				}
+				return
+			}
+			v, err := p.userObject(tx.QueryRow(userQuery+" WHERE u.id=$1", id), key)
+			if err != nil || tx.Commit() != nil {
+				fail(w, 503)
+				return
+			}
+			reply(w, 200, v)
+			return
 		case "revoke":
 			_, err = tx.Exec(`UPDATE users AS u SET sub_revoked_at=to_timestamp(`+tokenEpoch+`)+interval '1 millisecond',proxy_settings=$1 WHERE id=$2`, credentials(), id)
 		case "reset":
@@ -242,9 +258,13 @@ func (p *panel) modify(action string) http.HandlerFunc {
 					return
 				}
 			}
-			if v.NextPlan != nil && string(v.NextPlan) != "null" || v.AutoDelete != nil && *v.AutoDelete > 0 {
-				fail(w, 501)
-				return
+			// Python persists auto_delete_in_days at creation; its modify_user
+			// routine leaves this field unchanged even when present in the request.
+			if action == "create" {
+				if _, err = tx.Exec("UPDATE users SET auto_delete_in_days=$1 WHERE id=$2", v.AutoDelete, id); err != nil {
+					fail(w, 422)
+					return
+				}
 			}
 			if v.Strategy != nil && *v.Strategy != "no_reset" && *v.Strategy != "day" && *v.Strategy != "week" && *v.Strategy != "month" && *v.Strategy != "year" {
 				fail(w, 422)
@@ -305,6 +325,12 @@ func (p *panel) modify(action string) http.HandlerFunc {
 					reply(w, code, object{"detail": limitErr.Error()})
 				}
 				return
+			}
+			if v.NextPlan != nil {
+				if code, planErr := saveNextPlan(tx, id, adminID, v.NextPlan); planErr != nil {
+					reply(w, code, object{"detail": planErr.Error()})
+					return
+				}
 			}
 			strategy := "no_reset"
 			if v.Strategy != nil {

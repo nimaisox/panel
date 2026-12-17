@@ -47,7 +47,7 @@ func (p *panel) userRoutes(m *http.ServeMux) {
 	for _, path := range []string{"/api/user/{username}", "/api/user/by-username/{username}", "/api/user/by-id/{uid}"} {
 		m.HandleFunc("GET "+path, p.protected(p.users))
 		if p.write {
-			for _, op := range []struct{ method, suffix, action string }{{"PUT", "", "update"}, {"DELETE", "", "delete"}, {"PUT", "/disabled", "disabled"}, {"POST", "/reset", "reset"}, {"POST", "/revoke_sub", "revoke"}} {
+			for _, op := range []struct{ method, suffix, action string }{{"PUT", "", "update"}, {"DELETE", "", "delete"}, {"PUT", "/disabled", "disabled"}, {"POST", "/reset", "reset"}, {"POST", "/revoke_sub", "revoke"}, {"POST", "/active_next", "active_next"}} {
 				if op.action == "disabled" && path == "/api/user/{username}" {
 					m.HandleFunc("PUT /api/user/{username}/{rest...}", p.protected(func(w http.ResponseWriter, r *http.Request) {
 						if r.PathValue("rest") != "disabled" {
@@ -83,6 +83,8 @@ const userQuery = `SELECT u.id,u.username,u.status,u.used_traffic,u.data_limit,u
  u.proxy_settings,a.id,a.username,u.hwid_limit,
  coalesce(nullif(a.sub_domain,''),(SELECT subscription->>'url_prefix' FROM settings ORDER BY id LIMIT 1),''),
  (SELECT coalesce(json_agg(groups_id),'[]') FROM users_groups_association WHERE user_id=u.id),
+ u.auto_delete_in_days,
+ (SELECT json_build_object('user_template_id',np.user_template_id,'data_limit',np.data_limit,'expire',np.expire,'add_remaining_traffic',np.add_remaining_traffic) FROM next_plans np WHERE np.user_id=u.id ORDER BY np.id LIMIT 1),
  coalesce((SELECT sum(used_traffic_at_reset) FROM user_usage_logs WHERE user_id=u.id),0),` + tokenEpoch + `
  FROM users u LEFT JOIN admins a ON u.admin_id=a.id`
 
@@ -99,8 +101,9 @@ func (p *panel) userObject(row scanner, key []byte) (object, error) {
 	var username, status, strategy, prefix string
 	var limit, aid, hwid *int64
 	var note, created, edited, online, expire, admin *string
-	var proxy, groups []byte
-	err := row.Scan(&id, &username, &status, &used, &limit, &strategy, &note, &created, &edited, &online, &expire, &proxy, &aid, &admin, &hwid, &prefix, &groups, &old, &issued)
+	var proxy, groups, nextPlan []byte
+	var autoDelete *int
+	err := row.Scan(&id, &username, &status, &used, &limit, &strategy, &note, &created, &edited, &online, &expire, &proxy, &aid, &admin, &hwid, &prefix, &groups, &autoDelete, &nextPlan, &old, &issued)
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +114,8 @@ func (p *panel) userObject(row scanner, key []byte) (object, error) {
 		prefix = strings.ReplaceAll(prefix, "*", fmt.Sprintf("%x", salt))
 	}
 	result := object{"id": id, "username": username, "status": status, "used_traffic": used, "lifetime_used_traffic": used + old, "data_limit": limit, "data_limit_reset_strategy": strategy, "note": note, "created_at": created, "edit_at": edited, "online_at": online, "expire": expire, "proxy_settings": json.RawMessage(proxy), "hwid_limit": hwid, "group_ids": json.RawMessage(groups), "subscription_url": strings.TrimRight(prefix, "/") + p.subPath + data + "." + sign(key, data), "admin": nil}
+	result["auto_delete_in_days"] = autoDelete
+	result["next_plan"] = json.RawMessage(nextPlan)
 	if aid != nil {
 		result["admin"] = object{"id": aid, "username": admin}
 	}
@@ -268,7 +273,7 @@ func (p *panel) subscription(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404)
 		return
 	}
-	for _, k := range []string{"proxy_settings", "note", "admin", "subscription_url"} {
+	for _, k := range []string{"proxy_settings", "note", "admin", "subscription_url", "auto_delete_in_days"} {
 		delete(v, k)
 	}
 	reply(w, 200, v)

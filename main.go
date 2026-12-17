@@ -197,6 +197,7 @@ func main() {
 	var workers sync.WaitGroup
 	if p.write {
 		workers.Go(func() { p.runExpiry(ctx) })
+		workers.Go(func() { p.runAutoDelete(ctx) })
 	}
 	if p.nodeSync {
 		workers.Go(func() { p.runSync(ctx) })

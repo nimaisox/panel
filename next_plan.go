@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log"
 )
@@ -53,21 +54,30 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := p.applyNextPlanTx(ctx, tx, userID, false); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return tx.Commit()
+}
 
+func (p *panel) applyNextPlanTx(ctx context.Context, tx *sql.Tx, userID int64, manual bool) error {
+	// Read the plan only after locking the user; a concurrent replacement
+	// must not cause activation of an obsolete plan from an earlier snapshot.
+	var lockedID int64
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", userID).Scan(&lockedID); err != nil {
+		return err
+	}
 	var status string
 	var used, currentLimit int64
 	var nextLimit int64
 	var nextExpire sql.NullInt64
 	var addRemaining bool
 	var templateID sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT u.status::text,u.used_traffic,coalesce(u.data_limit,0),
+	err := tx.QueryRowContext(ctx, `SELECT u.status::text,u.used_traffic,coalesce(u.data_limit,0),
  np.data_limit,np.expire,np.add_remaining_traffic,np.user_template_id
  FROM users u JOIN next_plans np ON np.user_id=u.id
- WHERE u.id=$1 AND u.status IN ('expired','limited')
- FOR UPDATE OF u`, userID).Scan(&status, &used, &currentLimit, &nextLimit, &nextExpire, &addRemaining, &templateID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return tx.Commit()
-	}
+ WHERE u.id=$1 AND ($2 OR u.status IN ('expired','limited'))
+ FOR UPDATE OF u`, userID, manual).Scan(&status, &used, &currentLimit, &nextLimit, &nextExpire, &addRemaining, &templateID)
 	if err != nil {
 		return err
 	}
@@ -205,5 +215,48 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 	if err := p.enqueue(tx, userID, ""); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
+}
+
+// The user row is locked by modify before replacing a plan. The Python schema
+// has no unique constraint on next_plans.user_id, so replace within that lock.
+func saveNextPlan(tx *sql.Tx, userID, actorID int64, raw json.RawMessage) (int, error) {
+	if string(raw) == "null" {
+		if _, err := tx.Exec("DELETE FROM next_plans WHERE user_id=$1", userID); err != nil {
+			return 503, errors.New("Cannot remove next plan")
+		}
+		return 0, nil
+	}
+	var plan struct {
+		TemplateID   *int64 `json:"user_template_id"`
+		DataLimit    *int64 `json:"data_limit"`
+		Expire       *int64 `json:"expire"`
+		AddRemaining bool   `json:"add_remaining_traffic"`
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil || plan.Expire != nil && (*plan.Expire < 0 || *plan.Expire > 2147483647) {
+		return 422, errors.New("Invalid next plan")
+	}
+	if plan.TemplateID != nil {
+		var allowed bool
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM user_templates t, admins a JOIN admin_roles r ON r.id=a.role_id
+		 WHERE t.id=$1 AND a.id=$2 AND (r.is_owner OR r.access->'allowed_template_ids' IS NULL
+		 OR r.access->>'allowed_template_ids' IS NULL OR (r.access->'allowed_template_ids')::jsonb @> jsonb_build_array(t.id)))`, plan.TemplateID, actorID).Scan(&allowed)
+		if err != nil {
+			return 503, errors.New("Cannot validate user template")
+		}
+		if !allowed {
+			return 404, errors.New("User Template not found")
+		}
+	}
+	var limit int64
+	if plan.DataLimit != nil {
+		limit = *plan.DataLimit
+	}
+	if _, err := tx.Exec("DELETE FROM next_plans WHERE user_id=$1", userID); err != nil {
+		return 503, errors.New("Cannot replace next plan")
+	}
+	if _, err := tx.Exec("INSERT INTO next_plans(user_id,user_template_id,data_limit,expire,add_remaining_traffic) VALUES($1,$2,$3,$4,$5)", userID, plan.TemplateID, limit, plan.Expire, plan.AddRemaining); err != nil {
+		return 503, errors.New("Cannot save next plan")
+	}
+	return 0, nil
 }
