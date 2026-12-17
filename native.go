@@ -283,6 +283,7 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 }
 
 func apiKeyAllows(r *http.Request, raw []byte) bool {
+	r.SetPathValue("ownScope", "")
 	permission, mapped := apiRoutePermission(r)
 	if !mapped {
 		return r.URL.Path == "/api/admin"
@@ -311,9 +312,20 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 	if json.Unmarshal(rawScope, &scope) != nil {
 		return false
 	}
-	// Scope=1 means own resources. Until every handler applies owner filters,
-	// only the exact scope=all value is safe for API keys.
-	return scope == 2
+	if scope == 2 {
+		return true
+	}
+	// Enable own scope only for handlers with SQL-level ownership filters.
+	if scope == 1 && permission.Resource == "users" && r.Method == http.MethodGet {
+		path := r.URL.Path
+		if path == "/api/users" || path == "/api/users/simple" ||
+			(r.PathValue("username") != "" && (r.Pattern == "GET /api/user/{username}" || r.Pattern == "GET /api/user/by-username/{username}")) ||
+			(r.PathValue("uid") != "" && r.Pattern == "GET /api/user/by-id/{uid}") {
+			r.SetPathValue("ownScope", "true")
+			return true
+		}
+	}
+	return false
 }
 
 func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
