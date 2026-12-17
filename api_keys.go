@@ -617,11 +617,6 @@ func (p *panel) apiKeyManagementTargetAllowed(r *http.Request, id int64) bool {
 	return err == nil && adminID == mustAdminID(r)
 }
 
-func mustAdminID(r *http.Request) int64 {
-	id, _ := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
-	return id
-}
-
 func (p *panel) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
