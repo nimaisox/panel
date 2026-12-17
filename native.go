@@ -344,6 +344,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	p.historyRoutes(mux)
 	p.hostRoutes(mux)
 	p.nodeRoutes(mux)
+	p.adminRoleRoutes(mux)
 	p.catalog(mux)
 	mux.HandleFunc("POST /api/admin/token", p.login)
 	mux.HandleFunc("GET /api/admin", p.protected(p.profile))
