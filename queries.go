@@ -100,6 +100,10 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 		conditions = append(conditions, "admin_id=?")
 		args = append(args, mustAdminID(r))
 	}
+	if table == "admins" && r.PathValue("ownScope") == "true" {
+		conditions = append(conditions, "id=?")
+		args = append(args, mustAdminID(r))
+	}
 	item := r.PathValue("id")
 	if item != "" {
 		q.Set("ids", item)
