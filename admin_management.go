@@ -292,6 +292,10 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.RoleID != nil {
+		if currentRole == 1 && *input.RoleID != currentRole {
+			reply(w, http.StatusForbidden, object{"detail": "Owner role cannot be changed via this endpoint"})
+			return
+		}
 		var ownerRole bool
 		if err := p.db.QueryRowContext(r.Context(), "SELECT is_owner FROM admin_roles WHERE id=$1", *input.RoleID).Scan(&ownerRole); err != nil {
 			fail(w, http.StatusUnprocessableEntity)
