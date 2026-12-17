@@ -114,9 +114,6 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP address")
 	dir := flag.String("dashboard", "", "optional compiled dashboard directory")
 	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = strings.Replace(os.Getenv("SQLALCHEMY_DATABASE_URL"), "postgresql+asyncpg://", "postgresql://", 1)
-	}
 	syncNodes := flag.Bool("sync-nodes", false, "enable gRPC node registration and user delivery with -write")
 	collectUsage := flag.Bool("collect-usage", false, "account gRPC traffic with -write -sync-nodes")
 	write := flag.Bool("write", false, "allow user, group and host edits")
