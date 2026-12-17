@@ -279,8 +279,12 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !inherit {
+		requestedPermissions := input.Permissions
+		if len(requestedPermissions) == 0 {
+			requestedPermissions = json.RawMessage("{}")
+		}
 		creatorPermissions, ok := p.effectiveAdminPermissions(r)
-		if !ok || !apiKeyPermissionSubset(input.Permissions, creatorPermissions, isOwner) {
+		if !ok || !apiKeyPermissionSubset(requestedPermissions, creatorPermissions, isOwner) {
 			fail(w, http.StatusForbidden)
 			return
 		}
@@ -289,7 +293,7 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusNotFound)
 			return
 		}
-		if !apiKeyPermissionSubset(input.Permissions, targetPermissions, targetIsOwner) {
+		if !apiKeyPermissionSubset(requestedPermissions, targetPermissions, targetIsOwner) {
 			fail(w, http.StatusForbidden)
 			return
 		}
@@ -368,8 +372,13 @@ func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	conditions := []string{"TRUE"}
 	args := []any{}
 	if r.PathValue("isOwner") != "true" {
+		adminID, err := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
+		if err != nil || adminID <= 0 {
+			fail(w, http.StatusUnauthorized)
+			return
+		}
 		conditions = append(conditions, "admin_id=$1")
-		args = append(args, r.PathValue("ownerID"))
+		args = append(args, adminID)
 	}
 	if value := r.URL.Query().Get("key_id"); value != "" {
 		id, err := strconv.ParseInt(value, 10, 64)
@@ -601,18 +610,8 @@ func (p *panel) apiKeyManagementTargetAllowed(r *http.Request, id int64) bool {
 		return true
 	}
 	var adminID int64
-	var inherit bool
-	err := p.db.QueryRowContext(r.Context(), "SELECT admin_id,inherit_permissions FROM api_keys WHERE id=$1", id).Scan(&adminID, &inherit)
-	if err != nil || adminID <= 0 || adminID != mustAdminID(r) {
-		return false
-	}
-	if r.PathValue("apiKeyID") != "" {
-		keyID, _ := strconv.ParseInt(r.PathValue("apiKeyID"), 10, 64)
-		if inherit || keyID != id {
-			return false
-		}
-	}
-	return true
+	err := p.db.QueryRowContext(r.Context(), "SELECT admin_id FROM api_keys WHERE id=$1", id).Scan(&adminID)
+	return err == nil && adminID == mustAdminID(r)
 }
 
 func mustAdminID(r *http.Request) int64 {
@@ -633,6 +632,20 @@ func (p *panel) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !p.apiKeyManagementTargetAllowed(r, id) {
 		fail(w, http.StatusForbidden)
 		return
+	}
+	if r.PathValue("apiKeyID") != "" {
+		var inherit bool
+		var targetPermissions []byte
+		if err := p.db.QueryRowContext(r.Context(), "SELECT inherit_permissions,permissions::text FROM api_keys WHERE id=$1", id).
+			Scan(&inherit, &targetPermissions); err != nil || inherit {
+			fail(w, http.StatusForbidden)
+			return
+		}
+		creatorPermissions, ok := p.effectiveAdminPermissions(r)
+		if !ok || !apiKeyPermissionSubset(targetPermissions, creatorPermissions, false) {
+			fail(w, http.StatusForbidden)
+			return
+		}
 	}
 	rawKey, hash, ok := newAPIKey()
 	if !ok {
