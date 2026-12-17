@@ -351,7 +351,11 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		roleID = *input.RoleID
 	}
 	if input.DataLimit != nil {
-		if *input.DataLimit > 0 { dataLimit = *input.DataLimit } else { dataLimit = nil }
+		if *input.DataLimit > 0 {
+			dataLimit = *input.DataLimit
+		} else {
+			dataLimit = nil
+		}
 	}
 	if input.TelegramID != nil {
 		telegram = *input.TelegramID
@@ -501,60 +505,212 @@ func (p *panel) listAdmins(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, limit := 0, 50
 	if value := r.URL.Query().Get("offset"); value != "" {
-		n, err := strconv.Atoi(value); if err != nil || n < 0 { fail(w,422); return }; offset=n
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			fail(w, http.StatusUnprocessableEntity)
+			return
+		}
+		offset = n
 	}
 	if value := r.URL.Query().Get("limit"); value != "" {
-		n, err := strconv.Atoi(value); if err != nil || n < 1 || n > 200 { fail(w,422); return }; limit=n
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 200 {
+			fail(w, http.StatusUnprocessableEntity)
+			return
+		}
+		limit = n
 	}
 	conditions := []string{"TRUE"}
 	args := []any{}
 	if value := r.URL.Query().Get("username"); value != "" {
-		conditions=append(conditions,"a.username=$"+strconv.Itoa(len(args)+1));args=append(args,value)
+		conditions = append(conditions, "a.username=$"+strconv.Itoa(len(args)+1))
+		args = append(args, value)
 	}
-	if value := r.URL.Query().Get("ids"); value != "" {
-		ids:=strings.Split(value,",")
-		for _, raw := range ids { id,err:=strconv.ParseInt(raw,10,64);if err!=nil||id<=0{fail(w,422);return};conditions=append(conditions,"a.id=$"+strconv.Itoa(len(args)+1));args=append(args,id) }
+	ids := r.URL.Query()["ids"]
+	if len(ids) == 1 {
+		ids = strings.Split(ids[0], ",")
+	}
+	if len(ids) > 0 {
+		placeholders := make([]string, 0, len(ids))
+		for _, raw := range ids {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				fail(w, http.StatusUnprocessableEntity)
+				return
+			}
+			placeholders = append(placeholders, "$"+strconv.Itoa(len(args)+1))
+			args = append(args, id)
+		}
+		conditions = append(conditions, "a.id IN ("+strings.Join(placeholders, ",")+")")
+	}
+	usernames := r.URL.Query()["usernames"]
+	if len(usernames) == 1 {
+		usernames = strings.Split(usernames[0], ",")
+	}
+	if len(usernames) > 0 {
+		placeholders := make([]string, 0, len(usernames))
+		for _, username := range usernames {
+			if username == "" {
+				fail(w, http.StatusUnprocessableEntity)
+				return
+			}
+			placeholders = append(placeholders, "$"+strconv.Itoa(len(args)+1))
+			args = append(args, username)
+		}
+		conditions = append(conditions, "a.username IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if r.PathValue("isOwner") != "true" {
-		conditions=append(conditions,"role.is_owner=false")
+		conditions = append(conditions, "role.is_owner=false")
 	}
-	where:=strings.Join(conditions," AND ")
-	var total,active,disabled,limited int
-	countQuery:="SELECT count(*),count(*) FILTER(WHERE a.status='active'),count(*) FILTER(WHERE a.status='disabled'),count(*) FILTER(WHERE a.status='limited') FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE "+where
-	if err:=p.db.QueryRowContext(r.Context(),countQuery,args...).Scan(&total,&active,&disabled,&limited);err!=nil{fail(w,503);return}
-	order:="a.username ASC"
-	switch r.URL.Query().Get("sort") {case "-username":order="a.username DESC";case "created_at":order="a.created_at ASC";case "-created_at":order="a.created_at DESC";case "used_traffic":order="a.used_traffic ASC";case "-used_traffic":order="a.used_traffic DESC"}
-	args=append(args,limit,offset)
-	query:="SELECT "+adminDetailsSQL+" FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE "+where+" ORDER BY "+order+" LIMIT $"+strconv.Itoa(len(args)-1)+" OFFSET $"+strconv.Itoa(len(args))
-	rows,err:=p.db.QueryContext(r.Context(),query,args...)
-	if err!=nil{fail(w,503);return}
+	where := strings.Join(conditions, " AND ")
+	var total, active, disabled, limited int
+	countQuery := "SELECT count(*),count(*) FILTER(WHERE a.status='active'),count(*) FILTER(WHERE a.status='disabled'),count(*) FILTER(WHERE a.status='limited') FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE " + where
+	if err := p.db.QueryRowContext(r.Context(), countQuery, args...).Scan(&total, &active, &disabled, &limited); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	order := "a.username ASC"
+	switch r.URL.Query().Get("sort") {
+	case "-username":
+		order = "a.username DESC"
+	case "created_at":
+		order = "a.created_at ASC"
+	case "-created_at":
+		order = "a.created_at DESC"
+	case "used_traffic":
+		order = "a.used_traffic ASC"
+	case "-used_traffic":
+		order = "a.used_traffic DESC"
+	}
+	args = append(args, limit, offset)
+	query := "SELECT " + adminDetailsSQL + " FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE " + where + " ORDER BY " + order + " LIMIT $" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
+	rows, err := p.db.QueryContext(r.Context(), query, args...)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	defer rows.Close()
-	admins:=[]json.RawMessage{}
-	for rows.Next(){var raw []byte;if rows.Scan(&raw)!=nil{fail(w,503);return};admins=append(admins,raw)}
-	if rows.Err()!=nil{fail(w,503);return}
-	reply(w,200,object{"admins":admins,"total":total,"active":active,"disabled":disabled,"limited":limited})
+	admins := []json.RawMessage{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		admins = append(admins, raw)
+	}
+	if rows.Err() != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, object{"admins": admins, "total": total, "active": active, "disabled": disabled, "limited": limited})
 }
 
-func (p *panel) listAdminsSimple(w http.ResponseWriter,r *http.Request) {
-	if !p.write {fail(w,503);return}
-	offset,limit:=0,50
-	if value:=r.URL.Query().Get("offset");value!=""{n,err:=strconv.Atoi(value);if err!=nil||n<0{fail(w,422);return};offset=n}
-	if value:=r.URL.Query().Get("limit");value!=""{n,err:=strconv.Atoi(value);if err!=nil||n<1||n>500{fail(w,422);return};limit=n}
-	conditions:=[]string{"TRUE"}
-	args:=[]any{}
-	if search:=r.URL.Query().Get("search");search!=""{conditions=append(conditions,"a.username ILIKE $"+strconv.Itoa(len(args)+1));args=append(args,"%"+strings.ReplaceAll(search,"%","\\%")+"%")}
-	if r.PathValue("isOwner")!="true"{conditions=append(conditions,"role.is_owner=false")}
-	where:=strings.Join(conditions," AND ")
+func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
+	if !p.write {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	offset, limit := 0, 50
+	if value := r.URL.Query().Get("offset"); value != "" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			fail(w, http.StatusUnprocessableEntity)
+			return
+		}
+		offset = n
+	}
+	all := r.URL.Query().Get("all") == "true"
+	if value := r.URL.Query().Get("limit"); value != "" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 5000 {
+			fail(w, http.StatusUnprocessableEntity)
+			return
+		}
+		limit = n
+	}
+	conditions := []string{"TRUE"}
+	args := []any{}
+	if search := r.URL.Query().Get("search"); search != "" {
+		conditions = append(conditions, "a.username ILIKE $"+strconv.Itoa(len(args)+1))
+		args = append(args, "%"+strings.ReplaceAll(strings.ReplaceAll(search, "\\", "\\\\"), "%", "\\%")+"%")
+	}
+	ids := r.URL.Query()["ids"]
+	if len(ids) == 1 {
+		ids = strings.Split(ids[0], ",")
+	}
+	if len(ids) > 0 {
+		placeholders := make([]string, 0, len(ids))
+		for _, raw := range ids {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				fail(w, http.StatusUnprocessableEntity)
+				return
+			}
+			placeholders = append(placeholders, "$"+strconv.Itoa(len(args)+1))
+			args = append(args, id)
+		}
+		conditions = append(conditions, "a.id IN ("+strings.Join(placeholders, ",")+")")
+	}
+	usernames := r.URL.Query()["usernames"]
+	if len(usernames) == 1 {
+		usernames = strings.Split(usernames[0], ",")
+	}
+	if len(usernames) > 0 {
+		placeholders := make([]string, 0, len(usernames))
+		for _, username := range usernames {
+			if username == "" {
+				fail(w, http.StatusUnprocessableEntity)
+				return
+			}
+			placeholders = append(placeholders, "$"+strconv.Itoa(len(args)+1))
+			args = append(args, username)
+		}
+		conditions = append(conditions, "a.username IN ("+strings.Join(placeholders, ",")+")")
+	}
+	if r.PathValue("isOwner") != "true" {
+		conditions = append(conditions, "role.is_owner=false")
+	}
+	where := strings.Join(conditions, " AND ")
 	var total int
-	if err:=p.db.QueryRowContext(r.Context(),"SELECT count(*) FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE "+where,args...).Scan(&total);err!=nil{fail(w,503);return}
-	order:="a.id ASC";if r.URL.Query().Get("sort")=="-id"{order="a.id DESC"}else if r.URL.Query().Get("sort")=="username"{order="a.username ASC"}else if r.URL.Query().Get("sort")=="-username"{order="a.username DESC"}
-	args=append(args,limit,offset)
-	rows,err:=p.db.QueryContext(r.Context(),"SELECT a.id,a.username FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE "+where+" ORDER BY "+order+" LIMIT $"+strconv.Itoa(len(args)-1)+" OFFSET $"+strconv.Itoa(len(args)),args...)
-	if err!=nil{fail(w,503);return}
+	if err := p.db.QueryRowContext(r.Context(), "SELECT count(*) FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE "+where, args...).Scan(&total); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	order := "a.id ASC"
+	switch r.URL.Query().Get("sort") {
+	case "-id":
+		order = "a.id DESC"
+	case "username":
+		order = "a.username ASC"
+	case "-username":
+		order = "a.username DESC"
+	}
+	query := "SELECT a.id,a.username FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE " + where + " ORDER BY " + order
+	if !all {
+		args = append(args, limit, offset)
+		query += " LIMIT $" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
+	}
+	rows, err := p.db.QueryContext(r.Context(), query, args...)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	defer rows.Close()
-	items:=[]object{}
-	for rows.Next(){var id int64;var username string;if rows.Scan(&id,&username)!=nil{fail(w,503);return};items=append(items,object{"id":id,"username":username})}
-	if rows.Err()!=nil{fail(w,503);return}
-	reply(w,200,object{"admins":items,"total":total})
+	items := []object{}
+	for rows.Next() {
+		var id int64
+		var username string
+		if err := rows.Scan(&id, &username); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		items = append(items, object{"id": id, "username": username})
+	}
+	if rows.Err() != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, object{"admins": items, "total": total})
 }
 
