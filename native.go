@@ -61,7 +61,6 @@ func fail(w http.ResponseWriter, code int) {
 	reply(w, code, object{"detail": http.StatusText(code)})
 }
 
-
 func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16384)
 	if r.ParseForm() != nil || r.PostForm.Get("username") == "" || r.PostForm.Get("password") == "" {
