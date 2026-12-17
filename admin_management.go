@@ -506,10 +506,6 @@ func (p *panel) deleteAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) listAdmins(w http.ResponseWriter, r *http.Request) {
-	if !p.write {
-		fail(w, http.StatusServiceUnavailable)
-		return
-	}
 	offset, limit := 0, 50
 	if value := r.URL.Query().Get("offset"); value != "" {
 		n, err := strconv.Atoi(value)
@@ -614,10 +610,6 @@ func (p *panel) listAdmins(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
-	if !p.write {
-		fail(w, http.StatusServiceUnavailable)
-		return
-	}
 	offset, limit := 0, 50
 	if value := r.URL.Query().Get("offset"); value != "" {
 		n, err := strconv.Atoi(value)
