@@ -300,7 +300,7 @@ func TestAdminRoleManagement(t *testing.T) {
 	if err := json.Unmarshal([]byte(assigned), &role); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.db.Exec("UPDATE admins SET role_id=$1", role.ID); err != nil {
+	if _, err := p.db.Exec("INSERT INTO admins(username,role_id,created_at,hashed_password) VALUES('rolechild',$1,now(),$2)", role.ID, string(hash)); err != nil {
 		t.Fatal(err)
 	}
 	request("DELETE", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusConflict)
