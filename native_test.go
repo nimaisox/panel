@@ -1,327 +1,705 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
+	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
-// Only expose the listed fields, even when a later migration adds columns.
-func (p *panel) catalog(m *http.ServeMux) {
-	for _, spec := range []struct{ path, table, simple, detail string }{
-		{"admin-role", "admin_roles", `'is_owner',is_owner`, `'created_at',created_at,'permissions',permissions,'limits',limits,'features',features,'access',access,'hwid',hwid,'disabled_when_limited',disabled_when_limited,'disconnect_users_when_limited',disconnect_users_when_limited,'disconnect_users_when_disabled',disconnect_users_when_disabled`},
-		{"client_template", "client_templates", `'template_type',template_type,'is_default',is_default`, `'content',content,'is_system',is_system`},
-		{"core", "core_configs", `'type',type`, `'config',config,'created_at',created_at,'sort_order',sort_order,'exclude_inbound_tags',coalesce(string_to_array(exclude_inbound_tags,','),'{}'),'fallbacks_inbound_tags',coalesce(string_to_array(fallbacks_inbound_tags,','),'{}')`},
-		{"user_template", "user_templates", "", `'data_limit',data_limit,'hwid_limit',hwid_limit,'expire_duration',expire_duration,'username_prefix',username_prefix,'username_suffix',username_suffix,'status',status,'data_limit_reset_strategy',data_limit_reset_strategy,'is_disabled',is_disabled,'reset_usages',reset_usages,'on_hold_timeout',on_hold_timeout,'extra_settings',extra_settings,'group_ids',(SELECT coalesce(json_agg(group_id),'[]') FROM template_group_association WHERE user_template_id=user_templates.id)`},
+func TestStandalone(t *testing.T) {
+	file := testDB(t)
+	if e := initialize(file, "admin", "sample-pass-1234"); e != nil {
+		t.Fatal(e)
+	}
+	db, err := database(file, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, e := db.Exec(query, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("example"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE admins SET hashed_password=$1", string(hash))
+	exec("INSERT INTO admins(username,role_id,created_at,hashed_password) VALUES('limited',2,now(),$1),('operator',3,now(),$1)", string(hash))
+	exec(`INSERT INTO users(id,username,admin_id,status,online_at,used_traffic) VALUES(1,'alice',1,'active',now(),0),(2,'bob',1,'expired',NULL,0);
+ UPDATE system SET uplink=42,downlink=23;
+ INSERT INTO groups(id,name,is_disabled) VALUES(3,'trial',false);
+ INSERT INTO inbounds(id,tag) VALUES(4,'test');
+ INSERT INTO users_groups_association(user_id,groups_id) VALUES(1,3);
+ INSERT INTO inbounds_groups_association(inbound_id,group_id) VALUES(4,3);
+ INSERT INTO nodes(name,address,port,status,created_at,uplink,downlink) VALUES('abc','localhost',80,'connected',now(),0,0);
+ INSERT INTO user_templates(id,name,data_limit,expire_duration) VALUES(8,'basic',0,0);`)
+	p, err := connectPanel(file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if _, e := p.db.Exec("DELETE FROM users"); e == nil {
+		t.Fatal("write allowed")
+	}
+	h := p.routes(handler(nil, "/dashboard/"))
+	token := ""
+	request := func(path, body string, status int) string {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s got %d expected %d", path, w.Code, status)
+		}
+		return w.Body.String()
+	}
+	request("/api/groups", "", 401)
+	var limitedLogin struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal([]byte(request("/api/admin/token", "username=limited&password=example", 200)), &limitedLogin); err != nil || limitedLogin.Token == "" {
+		t.Fatal("limited admin login")
+	}
+	token = limitedLogin.Token
+	request("/api/groups", "", 200)
+	request("/api/admin/token", "username=operator&password=example", 200)
+	var operatorLogin struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal([]byte(request("/api/admin/token", "username=operator&password=example", 200)), &operatorLogin); err != nil || operatorLogin.Token == "" {
+		t.Fatal("operator admin login")
+	}
+	token = operatorLogin.Token
+	request("/api/groups", "", 403)
+	request("/api/users", "", 200)
+	request("/api/admin/token", "username=admin&password=wrong", 401)
+	var login struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal([]byte(request("/api/admin/token", "username=admin&password=example", 200)), &login); err != nil || login.Token == "" {
+		t.Fatal("login")
+	}
+	token = login.Token
+	for path, match := range map[string]string{
+		"/api/admin":                               `"is_owner":true`,
+		"/api/admin-roles/simple":                  `"roles":[`,
+		"/api/admin-role/1":                        `"is_owner":true`,
+		"/api/user_templates":                      `"basic"`,
+		"/api/client_templates":                    `"count":5`,
+		"/api/client_template/1":                   `"content":`,
+		"/api/cores":                               `"count":1`,
+		"/api/cores/simple":                        `"total":1`,
+		"/api/settings/general":                    `"default_method":`,
+		"/api/system/users":                        `"online_users":1`,
+		"/api/system":                              `"incoming_bandwidth":42`,
+		"/api/system/resources":                    `"cpu_cores":`,
+		"/api/system/users?admin_username=admin":   `"incoming_bandwidth":0`,
+		"/api/inbounds":                            `["test"]`,
+		"/api/groups":                              `"total_users":1`,
+		"/api/group/3":                             `"inbound_tags":["test"]`,
+		"/api/groups/simple?ids=3":                 `"trial"`,
+		"/api/admins/simple?usernames=admin":       `"total":1`,
+		"/api/users/simple?sort=-username&limit=1": `"bob"`,
+		"/api/users/simple?search=AL&offset=1":     `"users":[]`,
+		"/api/user_templates/simple":               `"templates":[`,
+		"/api/nodes/simple":                        `"core_config_id":null`,
 	} {
-		base := "GET /api/" + spec.path
-		fields := "'id',id,'name',name"
-		if spec.simple != "" {
-			fields += "," + spec.simple
+		res := request(path, "", 200)
+		if !strings.Contains(res, match) || strings.Contains(res, string(hash)) {
+			t.Errorf("%s %s", path, res)
 		}
-		list := func(w http.ResponseWriter, r *http.Request) { p.list(w, r, spec.table, "name", fields+","+spec.detail) }
-		m.HandleFunc(base+"s", p.protected(list))
-		m.HandleFunc(base+"/{id}", p.protected(list))
-		m.HandleFunc(base+"s/simple", p.protected(func(w http.ResponseWriter, r *http.Request) { p.list(w, r, spec.table, "name", fields) }))
 	}
-	m.HandleFunc("POST /api/core", p.protected(p.coreWrite))
-	m.HandleFunc("PUT /api/core/{id}", p.protected(p.coreWrite))
-	m.HandleFunc("DELETE /api/core/{id}", p.protected(p.coreWrite))
-	m.HandleFunc("PUT /api/cores/order", p.protected(p.coreOrder))
-	m.HandleFunc("POST /api/cores/bulk/delete", p.protected(p.coreBulkDelete))
-	m.HandleFunc("POST /api/core/{id}/restart", p.protected(func(w http.ResponseWriter, r *http.Request) {
-		fail(w, http.StatusNotImplemented)
-	}))
-	m.HandleFunc("GET /api/settings/general", p.protected(func(w http.ResponseWriter, r *http.Request) {
-		var raw []byte
-		if p.db.QueryRowContext(r.Context(), "SELECT general FROM settings ORDER BY id LIMIT 1").Scan(&raw) != nil {
-			fail(w, 503)
-			return
-		}
-		reply(w, 200, json.RawMessage(raw))
-	}))
+	request("/api/group/42", "", 404)
+	request("/api/users/simple?sort=bad", "", 422)
+	request("/api/unknown", "", 501)
+	request("/sub/invalid", "", 404)
+	exec("UPDATE admins SET password_reset_at=now()+interval '1 minute'")
+	request("/api/admin", "", 401)
+	exec("UPDATE admins SET password_reset_at=NULL,status='disabled'")
+	request("/api/admin", "", 403)
+	exec("UPDATE admins SET status='active',hashed_password='changed'")
+	request("/api/admin", "", 401)
 }
 
-
-type coreWriteRequest struct {
-	Name                *string         `json:"name"`
-	Config              json.RawMessage `json:"config"`
-	Type                *string         `json:"type"`
-	ExcludeInboundTags  *[]string       `json:"exclude_inbound_tags"`
-	FallbackInboundTags *[]string       `json:"fallbacks_inbound_tags"`
-}
-
-func validCoreConfig(raw json.RawMessage) bool {
-	var value map[string]any
-	return len(raw) > 0 && json.Unmarshal(raw, &value) == nil && len(value) > 0
-}
-
-func validCoreTags(tags *[]string) bool {
-	if tags == nil {
-		return true
+func TestOwnerAPIKeyAuthenticationAndRequestLimit(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "ownerkey", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
 	}
-	total := 0
-	for _, tag := range *tags {
-		if tag == "" || strings.Contains(tag, ",") {
-			return false
-		}
-		total += len(tag)
-	}
-	return total+max(0, len(*tags)-1) <= 2048
-}
-
-func (p *panel) coreWrite(w http.ResponseWriter, r *http.Request) {
-	if !p.write {
-		fail(w, http.StatusServiceUnavailable)
-		return
-	}
-	idText := r.PathValue("id")
-	if r.Method == http.MethodDelete {
-		id, ok := parseID(idText)
-		if !ok {
-			fail(w, http.StatusUnprocessableEntity)
-			return
-		}
-		if id == 1 {
-			fail(w, http.StatusForbidden)
-			return
-		}
-		if r.URL.Query().Get("restart_nodes") == "true" {
-			fail(w, http.StatusNotImplemented)
-			return
-		}
-		tx, err := p.db.BeginTx(r.Context(), nil)
-		if err != nil {
-			fail(w, http.StatusServiceUnavailable)
-			return
-		}
-		defer tx.Rollback()
-		var exists bool
-		if err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM core_configs WHERE id=$1)", id).Scan(&exists); err != nil {
-			fail(w, http.StatusServiceUnavailable)
-			return
-		}
-		if !exists {
-			fail(w, http.StatusNotFound)
-			return
-		}
-		if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET core_config_id=NULL WHERE core_config_id=$1", id); err == nil {
-			_, err = tx.ExecContext(r.Context(), "DELETE FROM core_configs WHERE id=$1", id)
-		}
-		if err != nil || tx.Commit() != nil {
-			fail(w, http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
-	var input coreWriteRequest
-	if !decode(w, r, &input) || !validCoreConfig(input.Config) || !validCoreTags(input.ExcludeInboundTags) || !validCoreTags(input.FallbackInboundTags) {
-		fail(w, http.StatusUnprocessableEntity)
-		return
-	}
-	if input.Type != nil && *input.Type != "xray" && *input.Type != "wireguard" {
-		fail(w, http.StatusUnprocessableEntity)
-		return
-	}
-	if r.Method == http.MethodPost {
-		if input.Name == nil || strings.TrimSpace(*input.Name) == "" || len(*input.Name) > 256 {
-			fail(w, http.StatusUnprocessableEntity)
-			return
-		}
-		kind := "xray"
-		if input.Type != nil {
-			kind = *input.Type
-		}
-		exclude, fallback := "", ""
-		if input.ExcludeInboundTags != nil {
-			exclude = strings.Join(*input.ExcludeInboundTags, ",")
-		}
-		if input.FallbackInboundTags != nil {
-			fallback = strings.Join(*input.FallbackInboundTags, ",")
-		}
-		var raw []byte
-		err := p.db.QueryRowContext(r.Context(), "INSERT INTO core_configs(name,config,type,exclude_inbound_tags,fallbacks_inbound_tags,sort_order) "+
-			"VALUES($1,$2::json,$3::coretype,$4,$5,(SELECT coalesce(max(sort_order),-1)+1 FROM core_configs)) "+
-			"RETURNING json_build_object('id',id,'name',name,'config',config,'type',type,'exclude_inbound_tags',coalesce(string_to_array(exclude_inbound_tags,','),'{}'),"+
-			"'fallbacks_inbound_tags',coalesce(string_to_array(fallbacks_inbound_tags,','),'{}'),'sort_order',sort_order,'created_at',created_at)",
-			*input.Name, []byte(input.Config), kind, exclude, fallback).Scan(&raw)
-		if err != nil {
-			fail(w, http.StatusConflict)
-			return
-		}
-		reply(w, http.StatusCreated, json.RawMessage(raw))
-		return
-	}
-
-	id, ok := parseID(idText)
+	raw := "pg_key_123e4567-e89b-42d3-a456-426614174000"
+	hash, ok := apiKeyHash(raw)
 	if !ok {
-		fail(w, http.StatusUnprocessableEntity)
-		return
+		t.Fatal("test API key is invalid")
 	}
-	if r.URL.Query().Get("restart_nodes") == "true" {
-		fail(w, http.StatusNotImplemented)
-		return
-	}
-	var raw []byte
-	var exclude, fallback any
-	if input.ExcludeInboundTags != nil {
-		exclude = strings.Join(*input.ExcludeInboundTags, ",")
-	}
-	if input.FallbackInboundTags != nil {
-		fallback = strings.Join(*input.FallbackInboundTags, ",")
-	}
-	err := p.db.QueryRowContext(r.Context(), "UPDATE core_configs SET name=coalesce($1,name),config=$2::json,type=coalesce($3::coretype,type),"+
-		"exclude_inbound_tags=coalesce($4,exclude_inbound_tags),fallbacks_inbound_tags=coalesce($5,fallbacks_inbound_tags) "+
-		"WHERE id=$6 RETURNING json_build_object('id',id,'name',name,'config',config,'type',type,'exclude_inbound_tags',coalesce(string_to_array(exclude_inbound_tags,','),'{}'),"+
-		"'fallbacks_inbound_tags',coalesce(string_to_array(fallbacks_inbound_tags,','),'{}'),'sort_order',sort_order,'created_at',created_at)",
-		input.Name, []byte(input.Config), input.Type, exclude, fallback, id).Scan(&raw)
-	if err == sql.ErrNoRows {
-		fail(w, http.StatusNotFound)
-		return
-	}
+	db, err := database(dsn, true)
 	if err != nil {
-		fail(w, http.StatusConflict)
-		return
+		t.Fatal(err)
 	}
-	reply(w, http.StatusOK, json.RawMessage(raw))
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO api_keys(admin_id,name,key_hash,api_key_trimmed,permissions,created_at,inherit_permissions,max_requests,delete_on_limit)
+		VALUES(1,'test-key',$1,'pg_key_123***000', '{}'::json,now(),true,1,false)`, hash); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(key string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/admin", nil)
+		r.Header.Set("X-Api-Key", key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("API key request got %d, want %d: %s", w.Code, status, w.Body.String())
+		}
+	}
+	request("invalid", 401)
+	request(raw, 200)
+	request(raw, 401)
+	var count int
+	if err := db.QueryRow("SELECT request_count FROM api_keys WHERE name='test-key'").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("request_count=%d, want 1", count)
+	}
 }
 
-func (p *panel) coreOrder(w http.ResponseWriter, r *http.Request) {
-	if !p.write {
-		fail(w, http.StatusServiceUnavailable)
-		return
+func TestCustomAPIKeyPermissions(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "customkey", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
 	}
-	var input struct {
-		OrderedIDs []int64 `json:"ordered_ids"`
+	raw := "pg_key_123e4567-e89b-42d3-a456-426614174001"
+	hash, ok := apiKeyHash(raw)
+	if !ok {
+		t.Fatal("test API key is invalid")
 	}
-	if !decode(w, r, &input) || len(input.OrderedIDs) == 0 || len(input.OrderedIDs) > 1000 {
-		fail(w, http.StatusUnprocessableEntity)
-		return
-	}
-	seen := make(map[int64]bool, len(input.OrderedIDs))
-	for _, id := range input.OrderedIDs {
-		if id <= 0 || seen[id] {
-			fail(w, http.StatusUnprocessableEntity)
-			return
-		}
-		seen[id] = true
-	}
-	tx, err := p.db.BeginTx(r.Context(), nil)
+	db, err := database(dsn, true)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable)
-		return
+		t.Fatal(err)
 	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(r.Context(), "SELECT id,sort_order FROM core_configs WHERE id=ANY($1) ORDER BY sort_order,id FOR UPDATE", input.OrderedIDs)
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO api_keys(admin_id,name,key_hash,api_key_trimmed,permissions,created_at,inherit_permissions)
+		VALUES(1,'restricted-key',$1,'pg_key_123***001','{"users":{"read_simple":true}}'::json,now(),false)`, hash); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable)
-		return
+		t.Fatal(err)
 	}
-	type orderSlot struct {
-		id int64
-		order int
-	}
-	slots := make([]orderSlot, 0, len(input.OrderedIDs))
-	for rows.Next() {
-		var slot orderSlot
-		if err = rows.Scan(&slot.id, &slot.order); err != nil {
-			rows.Close()
-			fail(w, http.StatusServiceUnavailable)
-			return
-		}
-		slots = append(slots, slot)
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		fail(w, http.StatusServiceUnavailable)
-		return
-	}
-	rows.Close()
-	if len(slots) != len(input.OrderedIDs) {
-		fail(w, http.StatusNotFound)
-		return
-	}
-	for i, id := range input.OrderedIDs {
-		if _, err = tx.ExecContext(r.Context(), "UPDATE core_configs SET sort_order=$1 WHERE id=$2", slots[i].order, id); err != nil {
-			fail(w, http.StatusServiceUnavailable)
-			return
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(path string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("X-Api-Key", raw)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s got %d want %d: %s", path, w.Code, want, w.Body.String())
 		}
 	}
-	if tx.Commit() != nil {
-		fail(w, http.StatusServiceUnavailable)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	request("/api/users/simple", 200)
+	request("/api/groups", 403)
 }
 
-func (p *panel) coreBulkDelete(w http.ResponseWriter, r *http.Request) {
-	if !p.write {
-		fail(w, http.StatusServiceUnavailable)
-		return
+func TestAPIKeyPermissionEvaluation(t *testing.T) {
+	cases := []struct {
+		name        string
+		path        string
+		method      string
+		permissions string
+		want        bool
+	}{
+		{"allowed simple read", "/api/users/simple", "GET", `{"users":{"read_simple":true}}`, true},
+		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
+		{"allowed own scope with row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, true},
+		{"allowed all scope", "/api/users", "GET", `{"users":{"read":{"scope":2}}}`, true},
+		{"invalid scope denied", "/api/users", "GET", `{"users":{"read":{"scope":3}}}`, false},
+		{"unknown scope field denied", "/api/users", "GET", `{"users":{"read":{"scope":2,"extra":true}}}`, false},
+		{"unknown route denied", "/api/not-migrated", "GET", `{"users":{"read":true}}`, false},
+		{"identity endpoint", "/api/admin", "GET", `{}`, true},
 	}
-	var input struct {
-		IDs []int64 `json:"ids"`
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.name == "allowed own scope with row filtering" {
+				r.Pattern = "GET /api/users"
+			}
+			if got := apiKeyAllows(r, []byte(tc.permissions)); got != tc.want {
+				t.Fatalf("apiKeyAllows()=%v want %v", got, tc.want)
+			}
+		})
 	}
-	if !decode(w, r, &input) || len(input.IDs) == 0 || len(input.IDs) > 500 {
-		fail(w, http.StatusUnprocessableEntity)
-		return
+}
+
+func TestAdminRoleManagement(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "roleowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
 	}
-	seen := make(map[int64]bool, len(input.IDs))
-	for _, id := range input.IDs {
-		if id <= 0 || seen[id] || id == 1 {
-			fail(w, http.StatusForbidden)
-			return
-		}
-		seen[id] = true
-	}
-	tx, err := p.db.BeginTx(r.Context(), nil)
+	hash, err := bcrypt.GenerateFromPassword([]byte("example"), bcrypt.MinCost)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable)
-		return
+		t.Fatal(err)
 	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(r.Context(), "SELECT id,name FROM core_configs WHERE id=ANY($1) ORDER BY id FOR UPDATE", input.IDs)
+	db, err := database(dsn, true)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable)
-		return
+		t.Fatal(err)
 	}
-	type coreName struct {
-		id int64
-		name string
+	if _, err = db.Exec("UPDATE admins SET hashed_password=$1", string(hash)); err != nil {
+		t.Fatal(err)
 	}
-	cores := make([]coreName, 0, len(input.IDs))
-	for rows.Next() {
-		var core coreName
-		if err = rows.Scan(&core.id, &core.name); err != nil {
-			rows.Close()
-			fail(w, http.StatusServiceUnavailable)
-			return
+	db.Close()
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(method, path, body, token string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		contentType := "application/json"
+		if path == "/api/admin/token" {
+			contentType = "application/x-www-form-urlencoded"
 		}
-		cores = append(cores, core)
+		r.Header.Set("Content-Type", contentType)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
 	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		fail(w, http.StatusServiceUnavailable)
-		return
+	loginReq := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=roleowner&password=example"))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginRes := httptest.NewRecorder()
+	h.ServeHTTP(loginRes, loginReq)
+	if loginRes.Code != http.StatusOK {
+		t.Fatalf("login got %d: %s", loginRes.Code, loginRes.Body.String())
 	}
-	rows.Close()
-	if len(cores) != len(input.IDs) {
-		fail(w, http.StatusNotFound)
-		return
+	var login struct {
+		Token string `json:"access_token"`
 	}
-	if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET core_config_id=NULL WHERE core_config_id=ANY($1)", input.IDs); err == nil {
-		_, err = tx.ExecContext(r.Context(), "DELETE FROM core_configs WHERE id=ANY($1)", input.IDs)
+	if err := json.Unmarshal(loginRes.Body.Bytes(), &login); err != nil || login.Token == "" {
+		t.Fatal("missing owner token")
 	}
-	if err != nil || tx.Commit() != nil {
-		fail(w, http.StatusServiceUnavailable)
-		return
+	created := request("POST", "/api/admin-role", `{"name":"custom-role"}`, login.Token, http.StatusCreated)
+	var role struct {
+		ID      int64  `json:"id"`
+		Name    string `json:"name"`
+		IsOwner bool   `json:"is_owner"`
 	}
-	names := make([]string, 0, len(cores))
-	for _, core := range cores {
-		names = append(names, core.name)
+	if err := json.Unmarshal([]byte(created), &role); err != nil || role.ID <= 3 || role.Name != "custom-role" || role.IsOwner {
+		t.Fatalf("unexpected created role: %s", created)
 	}
-	reply(w, http.StatusOK, object{"cores": names, "count": len(names)})
+	request("PUT", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), `{"name":"updated-role","permissions":{"users":{"read":true}}}`, login.Token, http.StatusOK)
+	request("GET", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusOK)
+	request("DELETE", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusNoContent)
+	request("PUT", "/api/admin-role/1", `{"name":"not-owner"}`, login.Token, http.StatusForbidden)
+	request("DELETE", "/api/admin-role/2", "", login.Token, http.StatusForbidden)
+
+	assigned := request("POST", "/api/admin-role", `{"name":"assigned-role"}`, login.Token, http.StatusCreated)
+	if err := json.Unmarshal([]byte(assigned), &role); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec("INSERT INTO admins(username,role_id,created_at,hashed_password) VALUES('rolechild',$1,now(),$2)", role.ID, string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	request("DELETE", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusConflict)
+}
+
+func TestAPIKeyManagementEndpoints(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "keyowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("example"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE admins SET hashed_password=$1", string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	loginReq := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=keyowner&password=example"))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginRes := httptest.NewRecorder()
+	h.ServeHTTP(loginRes, loginReq)
+	if loginRes.Code != http.StatusOK {
+		t.Fatalf("login got %d: %s", loginRes.Code, loginRes.Body.String())
+	}
+	var login struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal(loginRes.Body.Bytes(), &login); err != nil || login.Token == "" {
+		t.Fatal("missing token")
+	}
+	request := func(method, path, body, token string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	requestAPIKey := func(method, path, body, apiKey string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Api-Key", apiKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s with API key got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	created := request("POST", "/api/api_key", `{"name":"integration-key","inherit_permissions":false,"permissions":{"users":{"read_simple":true}},"max_requests":3}`, login.Token, http.StatusCreated)
+	var key struct {
+		ID      int64  `json:"id"`
+		Secret  string `json:"api_key"`
+		Trimmed string `json:"api_key_trimmed"`
+	}
+	if err := json.Unmarshal([]byte(created), &key); err != nil || key.ID <= 0 ||
+		!strings.HasPrefix(key.Secret, "pg_key_") || key.Trimmed == "" {
+		t.Fatalf("bad create response: %s", created)
+	}
+	request("GET", "/api/api_keys", "", "", http.StatusUnauthorized)
+	request("GET", "/api/api_keys", "", login.Token, http.StatusOK)
+	roleBody := `{"name":"key-manager-role","permissions":{"api_keys":{"create":true,"read":true,"update":true,"delete":true},"users":{"create":true,"read":{"scope":1},"read_simple":{"scope":1},"update":{"scope":1},"delete":{"scope":1}}}}`
+	roleJSON := request("POST", "/api/admin-role", roleBody, login.Token, http.StatusCreated)
+	var role struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(roleJSON), &role); err != nil || role.ID <= 0 {
+		t.Fatalf("bad role create response: %s", roleJSON)
+	}
+	managerBody := `{"username":"keymanager","password":"ExamplePass12!","role_id":` + strconv.FormatInt(role.ID, 10) + `}`
+	managerJSON := request("POST", "/api/admin", managerBody, login.Token, http.StatusCreated)
+	var managerRecord struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(managerJSON), &managerRecord); err != nil || managerRecord.ID <= 0 {
+		t.Fatalf("bad manager create response: %s", managerJSON)
+	}
+	managerLogin := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=keymanager&password=ExamplePass12!"))
+	managerLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	managerLoginResponse := httptest.NewRecorder()
+	h.ServeHTTP(managerLoginResponse, managerLogin)
+	if managerLoginResponse.Code != http.StatusOK {
+		t.Fatalf("manager login got %d: %s", managerLoginResponse.Code, managerLoginResponse.Body.String())
+	}
+	var managerAuth struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal(managerLoginResponse.Body.Bytes(), &managerAuth); err != nil || managerAuth.Token == "" {
+		t.Fatalf("missing manager token: %s", managerLoginResponse.Body.String())
+	}
+	managerCreated := request("POST", "/api/api_key", `{"name":"manager-key","inherit_permissions":false,"permissions":{"api_keys":{"create":true},"users":{"read_simple":{"scope":1}}}}`, managerAuth.Token, http.StatusCreated)
+	var managerKey struct {
+		ID     int64  `json:"id"`
+		Secret string `json:"api_key"`
+	}
+	if err := json.Unmarshal([]byte(managerCreated), &managerKey); err != nil || managerKey.ID <= 0 || !strings.HasPrefix(managerKey.Secret, "pg_key_") {
+		t.Fatalf("bad manager API key response: %s", managerCreated)
+	}
+	managerList := request("GET", "/api/api_keys", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(managerList, `"total":1`) || strings.Contains(managerList, `"name":"integration-key"`) {
+		t.Fatalf("manager API key list was not scoped: %s", managerList)
+	}
+	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", managerAuth.Token, http.StatusNotFound)
+	request("GET", "/api/users/simple", "", managerAuth.Token, http.StatusOK)
+	var groupID int64
+	if err := p.db.QueryRow("INSERT INTO groups(name,is_disabled) VALUES('scope-own-group',false) RETURNING id").Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec("INSERT INTO users(username,admin_id,proxy_settings,status,used_traffic) VALUES('owner-only-user',1,$1,'active',0)", credentials()); err != nil {
+		t.Fatal(err)
+	}
+	managerUser := request("POST", "/api/user", `{"username":"manager-owned-user","group_ids":[`+strconv.FormatInt(groupID, 10)+`]}`, managerAuth.Token, http.StatusCreated)
+	if !strings.Contains(managerUser, `"username":"manager-owned-user"`) {
+		t.Fatalf("manager create did not return its user: %s", managerUser)
+	}
+	managerUsers := request("GET", "/api/users", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(managerUsers, `"total":1`) || !strings.Contains(managerUsers, `"manager-owned-user"`) || strings.Contains(managerUsers, `"owner-only-user"`) {
+		t.Fatalf("own-scope user list leaked or omitted rows: %s", managerUsers)
+	}
+	request("GET", "/api/user/owner-only-user", "", managerAuth.Token, http.StatusNotFound)
+	request("PUT", "/api/user/owner-only-user", `{"note":"forbidden"}`, managerAuth.Token, http.StatusNotFound)
+	request("PUT", "/api/user/manager-owned-user", `{"note":"updated by owner"}`, managerAuth.Token, http.StatusOK)
+	request("DELETE", "/api/user/owner-only-user", "", managerAuth.Token, http.StatusNotFound)
+	bulkIDs := `{"ids":[` + strconv.FormatInt(managerRecord.ID, 10) + `]}`
+	request("POST", "/api/admins/bulk/users/disable", bulkIDs, login.Token, http.StatusOK)
+	disabledUser := request("GET", "/api/user/manager-owned-user", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(disabledUser, `"status":"disabled"`) {
+		t.Fatalf("bulk disable did not disable owned user: %s", disabledUser)
+	}
+	request("POST", "/api/admins/bulk/users/activate", bulkIDs, login.Token, http.StatusOK)
+	activeUser := request("GET", "/api/user/manager-owned-user", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(activeUser, `"status":"active"`) {
+		t.Fatalf("bulk activate did not activate owned user: %s", activeUser)
+	}
+	request("DELETE", "/api/admins/bulk/users", bulkIDs, login.Token, http.StatusOK)
+	emptyManagerUsers := request("GET", "/api/users", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(emptyManagerUsers, `"total":0`) {
+		t.Fatalf("bulk user delete left users behind: %s", emptyManagerUsers)
+	}
+	requestAPIKey("GET", "/api/users/simple", "", managerKey.Secret, http.StatusOK)
+	requestAPIKey("GET", "/api/api_keys", "", managerKey.Secret, http.StatusForbidden)
+	requestAPIKey("POST", "/api/api_key", `{"name":"inherited-from-key","inherit_permissions":true}`, managerKey.Secret, http.StatusForbidden)
+	requestAPIKey("POST", "/api/api_key", `{"name":"escalated-from-key","inherit_permissions":false,"permissions":{"users":{"delete":true}}}`, managerKey.Secret, http.StatusForbidden)
+	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusOK)
+	request("PATCH", "/api/api_key/"+strconv.FormatInt(key.ID, 10), `{"note":"updated","status":"disabled"}`, login.Token, http.StatusOK)
+	rotated := request("POST", "/api/api_key/"+strconv.FormatInt(key.ID, 10)+"/revoke", "", login.Token, http.StatusOK)
+	if !strings.Contains(rotated, `"api_key":"pg_key_`) {
+		t.Fatalf("revoke did not return a new secret: %s", rotated)
+	}
+	request("DELETE", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNoContent)
+	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNotFound)
+	request("POST", "/api/admins/bulk/disable", bulkIDs, login.Token, http.StatusOK)
+	request("POST", "/api/admins/bulk/enable", bulkIDs, login.Token, http.StatusOK)
+	request("POST", "/api/admins/bulk/reset", bulkIDs, login.Token, http.StatusOK)
+	request("POST", "/api/admins/bulk/delete", bulkIDs, login.Token, http.StatusOK)
+	remainingAdmins := request("GET", "/api/admins?ids="+strconv.FormatInt(managerRecord.ID, 10), "", login.Token, http.StatusOK)
+	if !strings.Contains(remainingAdmins, `"total":0`) {
+		t.Fatalf("bulk deleted admin still appears: %s", remainingAdmins)
+	}
+}
+
+
+func TestCoreCRUDAndOrdering(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "coreowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(method, path, body, token string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d body=%s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	login := request("POST", "/api/admin/token", "username=coreowner&password=sample-pass-1234", "", http.StatusOK)
+	var auth struct { Token string `json:"access_token"` }
+	if err := json.Unmarshal([]byte(login), &auth); err != nil || auth.Token == "" {
+		t.Fatalf("owner login failed: %s", login)
+	}
+	config := "{"inbounds":[],"outbounds":[]}"
+	created := request("POST", "/api/core", "{"name":"test-core-a","config":"+config+","type":"xray","exclude_inbound_tags":["a"],"fallbacks_inbound_tags":["b"]}", auth.Token, http.StatusCreated)
+	var first struct { ID int64 `json:"id"`; Name string `json:"name"` }
+	if err := json.Unmarshal([]byte(created), &first); err != nil || first.ID <= 1 || first.Name != "test-core-a" {
+		t.Fatalf("invalid create response: %s", created)
+	}
+	second := request("POST", "/api/core", "{"name":"test-core-b","config":"+config+"}", auth.Token, http.StatusCreated)
+	var next struct { ID int64 `json:"id"` }
+	if err := json.Unmarshal([]byte(second), &next); err != nil || next.ID <= 1 {
+		t.Fatalf("invalid second create response: %s", second)
+	}
+	updated := request("PUT", "/api/core/"+strconv.FormatInt(first.ID, 10), "{"name":"renamed-core","config":"+config+","exclude_inbound_tags":[]}", auth.Token, http.StatusOK)
+	if !strings.Contains(updated, ""name":"renamed-core"") || !strings.Contains(updated, ""exclude_inbound_tags":[]") {
+		t.Fatalf("core update was not applied: %s", updated)
+	}
+	orderBody := "{"ordered_ids":["+strconv.FormatInt(next.ID, 10)+","+strconv.FormatInt(first.ID, 10)+"]}"
+	request("PUT", "/api/cores/order", orderBody, auth.Token, http.StatusNoContent)
+	ordered := request("GET", "/api/cores", "", auth.Token, http.StatusOK)
+	if strings.Index(ordered, "test-core-b") > strings.Index(ordered, "renamed-core") {
+		t.Fatalf("core order was not applied: %s", ordered)
+	}
+	request("DELETE", "/api/core/1", "", auth.Token, http.StatusForbidden)
+	bulkBody := "{"ids":["+strconv.FormatInt(first.ID, 10)+","+strconv.FormatInt(next.ID, 10)+"]}"
+	request("POST", "/api/cores/bulk/delete", bulkBody, auth.Token, http.StatusOK)
+	remaining := request("GET", "/api/cores", "", auth.Token, http.StatusOK)
+	if !strings.Contains(remaining, ""count":1") || strings.Contains(remaining, "renamed-core") || strings.Contains(remaining, "test-core-b") {
+		t.Fatalf("bulk core deletion failed: %s", remaining)
+	}
+	request("POST", "/api/core", "{"name":"bad","config":{}}", auth.Token, http.StatusUnprocessableEntity)
+}
+
+func TestValidateAPIKeyPermissions(t *testing.T) {
+	cases := []struct {
+		name        string
+		permissions string
+		want        bool
+	}{
+		{"known grant", `{"users":{"read_simple":true}}`, true},
+		{"known scoped grant", `{"users":{"read":{"scope":1}}}`, true},
+		{"invalid scope", `{"users":{"read":{"scope":3}}}`, false},
+		{"unknown resource", `{"unknown":{"read":true}}`, false},
+		{"unknown action", `{"users":{"unknown":true}}`, false},
+		{"unknown scope key", `{"users":{"read":{"scope":2,"extra":true}}}`, false},
+		{"invalid value", `{"users":{"read":"yes"}}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validateAPIKeyPermissions(json.RawMessage(tc.permissions)); got != tc.want {
+				t.Fatalf("validateAPIKeyPermissions()=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAdminManagementEndpoints(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "adminowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("example"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE admins SET hashed_password=$1", string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(method, path, body, token string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	login := func(username, password string) string {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username="+username+"&password="+password))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("login %s got %d: %s", username, w.Code, w.Body.String())
+		}
+		var payload struct {
+			Token string `json:"access_token"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil || payload.Token == "" {
+			t.Fatalf("missing token for %s", username)
+		}
+		return payload.Token
+	}
+	ownerToken := login("adminowner", "example")
+	created := request("POST", "/api/admin", `{"username":"manager","password":"ExamplePass12!","role_id":2,"note":"created by test"}`, ownerToken, http.StatusCreated)
+	var admin struct {
+		ID       int64  `json:"id"`
+		Username string `json:"username"`
+		Role     struct {
+			IsOwner bool `json:"is_owner"`
+		} `json:"role"`
+	}
+	if err := json.Unmarshal([]byte(created), &admin); err != nil || admin.ID <= 0 || admin.Username != "manager" || admin.Role.IsOwner {
+		t.Fatalf("unexpected admin create response: %s", created)
+	}
+	request("POST", "/api/admin", `{"username":"owner-copy","password":"ExamplePass12!","role_id":1}`, ownerToken, http.StatusForbidden)
+	if _, err := p.db.Exec("UPDATE admins SET used_traffic=50,status='limited' WHERE id=$1", admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	reset := request("POST", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10)+"/reset", "", ownerToken, http.StatusOK)
+	if !strings.Contains(reset, `"used_traffic":0`) || !strings.Contains(reset, `"lifetime_used_traffic":50`) || !strings.Contains(reset, `"status":"active"`) {
+		t.Fatalf("unexpected admin reset response: %s", reset)
+	}
+	request("GET", "/api/admins", "", ownerToken, http.StatusOK)
+	request("GET", "/api/admins/simple", "", ownerToken, http.StatusOK)
+	request("PUT", "/api/admin/adminowner", `{"role_id":2}`, ownerToken, http.StatusForbidden)
+	managerToken := login("manager", "ExamplePass12!")
+	request("GET", "/api/admins", "", managerToken, http.StatusOK)
+	request("PUT", "/api/admin/manager", `{"note":"self updated"}`, managerToken, http.StatusOK)
+	request("PUT", "/api/admin/adminowner", `{"note":"no access to owner"}`, managerToken, http.StatusForbidden)
+	request("PUT", "/api/admin/manager", `{"status":"disabled"}`, managerToken, http.StatusForbidden)
+	request("DELETE", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10), "", managerToken, http.StatusForbidden)
+	request("DELETE", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10), "", ownerToken, http.StatusNoContent)
+	request("GET", "/api/admins", "", managerToken, http.StatusUnauthorized)
+}
+
+func TestAPIKeyPermissionSubset(t *testing.T) {
+	cases := []struct {
+		name      string
+		requested string
+		ceiling   string
+		owner     bool
+		want      bool
+	}{
+		{"scope within grant", `{"users":{"read":{"scope":1}}}`, `{"users":{"read":{"scope":2}}}`, false, true},
+		{"scope exceeds grant", `{"users":{"read":{"scope":2}}}`, `{"users":{"read":{"scope":1}}}`, false, false},
+		{"unrestricted exceeds scoped", `{"users":{"read":true}}`, `{"users":{"read":{"scope":2}}}`, false, false},
+		{"boolean within grant", `{"users":{"read_simple":true}}`, `{"users":{"read_simple":true}}`, false, true},
+		{"missing action", `{"users":{"delete":true}}`, `{"users":{"read":true}}`, false, false},
+		{"owner grant", `{"users":{"delete":true}}`, `{}`, true, true},
+		{"invalid scope", `{"users":{"read":{"scope":3}}}`, `{"users":{"read":{"scope":3}}}`, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := apiKeyPermissionSubset([]byte(tc.requested), []byte(tc.ceiling), tc.owner)
+			if got != tc.want {
+				t.Fatalf("apiKeyPermissionSubset()=%v want %v", got, tc.want)
+			}
+		})
+	}
 }
