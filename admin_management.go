@@ -149,6 +149,13 @@ func (p *panel) adminManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/admin/{username}/reset", p.protected(p.resetAdminUsage))
 	m.HandleFunc("POST /api/admin/by-username/{username}/reset", p.protected(p.resetAdminUsage))
 	m.HandleFunc("POST /api/admin/by-id/{id}/reset", p.protected(p.resetAdminUsage))
+	m.HandleFunc("POST /api/admins/bulk/delete", p.protected(p.bulkAdminAction("delete_admins")))
+	m.HandleFunc("POST /api/admins/bulk/reset", p.protected(p.bulkAdminAction("reset_admins")))
+	m.HandleFunc("POST /api/admins/bulk/disable", p.protected(p.bulkAdminAction("disable_admins")))
+	m.HandleFunc("POST /api/admins/bulk/enable", p.protected(p.bulkAdminAction("enable_admins")))
+	m.HandleFunc("POST /api/admins/bulk/users/disable", p.protected(p.bulkAdminAction("disable_users")))
+	m.HandleFunc("POST /api/admins/bulk/users/activate", p.protected(p.bulkAdminAction("activate_users")))
+	m.HandleFunc("DELETE /api/admins/bulk/users", p.protected(p.bulkAdminAction("delete_users")))
 }
 
 func (p *panel) createAdmin(w http.ResponseWriter, r *http.Request) {
@@ -737,6 +744,190 @@ func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, object{"admins": items, "total": total})
+}
+
+
+type bulkAdminTarget struct {
+	id int64
+	username string
+	roleID int64
+	status string
+	used int64
+	isOwner bool
+	disconnectLimited bool
+	disconnectDisabled bool
+}
+
+func (p *panel) bulkAdminAction(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !p.write {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		var input struct {
+			IDs []int64 `json:"ids"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		seen := make(map[int64]bool, len(input.IDs))
+		for _, id := range input.IDs {
+			if id <= 0 || seen[id] {
+				fail(w, http.StatusUnprocessableEntity)
+				return
+			}
+			seen[id] = true
+		}
+		if len(input.IDs) > 500 {
+			fail(w, http.StatusUnprocessableEntity)
+			return
+		}
+		if len(input.IDs) == 0 {
+			reply(w, http.StatusOK, object{"admins": []string{}, "count": 0})
+			return
+		}
+		tx, err := p.db.BeginTx(r.Context(), nil)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		defer tx.Rollback()
+		rows, err := tx.QueryContext(r.Context(), `SELECT a.id,a.username,a.role_id,a.status::text,a.used_traffic,
+			role.is_owner,role.disconnect_users_when_limited,role.disconnect_users_when_disabled
+			FROM admins a JOIN admin_roles role ON role.id=a.role_id
+			WHERE a.id=ANY($1) ORDER BY a.id FOR UPDATE OF a`, input.IDs)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		targets := make([]bulkAdminTarget, 0, len(input.IDs))
+		for rows.Next() {
+			var target bulkAdminTarget
+			if err := rows.Scan(&target.id,&target.username,&target.roleID,&target.status,&target.used,
+				&target.isOwner,&target.disconnectLimited,&target.disconnectDisabled); err != nil {
+				rows.Close()
+				fail(w, http.StatusServiceUnavailable)
+				return
+			}
+			targets = append(targets, target)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		rows.Close()
+		if len(targets) != len(input.IDs) {
+			fail(w, http.StatusNotFound)
+			return
+		}
+		currentID := mustAdminID(r)
+		currentIsOwner := r.PathValue("isOwner") == "true"
+		for _, target := range targets {
+			if target.isOwner && !currentIsOwner {
+				fail(w, http.StatusForbidden)
+				return
+			}
+			if (action == "delete_admins" || action == "disable_admins") && target.id == currentID {
+				fail(w, http.StatusForbidden)
+				return
+			}
+			if action == "delete_admins" && target.isOwner {
+				fail(w, http.StatusForbidden)
+				return
+			}
+		}
+		names := make([]string, 0, len(targets))
+		for _, target := range targets {
+			names = append(names, target.username)
+		}
+		changedNames := names
+		switch action {
+		case "delete_admins":
+			if _, err = tx.ExecContext(r.Context(), "UPDATE users SET admin_id=NULL WHERE admin_id=ANY($1)", input.IDs); err == nil {
+				for _, table := range []string{"api_keys","passkey_challenges","admin_passkeys","admin_usage_logs","admin_notification_reminders"} {
+					if _, err = tx.ExecContext(r.Context(), "DELETE FROM "+table+" WHERE admin_id=ANY($1)", input.IDs); err != nil { break }
+				}
+			}
+			if err == nil {
+				_, err = tx.ExecContext(r.Context(), "DELETE FROM admins WHERE id=ANY($1)", input.IDs)
+			}
+		case "reset_admins":
+			for _, target := range targets {
+				if _, err = tx.ExecContext(r.Context(), "DELETE FROM admin_notification_reminders WHERE admin_id=$1 AND type='data_usage'", target.id); err != nil { break }
+				if target.used > 0 {
+					if _, err = tx.ExecContext(r.Context(), "INSERT INTO admin_usage_logs(admin_id,used_traffic_at_reset,reset_at) VALUES($1,$2,CURRENT_TIMESTAMP)", target.id,target.used); err != nil { break }
+				}
+				if _, err = tx.ExecContext(r.Context(), "UPDATE admins SET used_traffic=0,status=CASE WHEN status='limited' THEN 'active'::adminstatus ELSE status END,last_status_change=CASE WHEN status='limited' THEN CURRENT_TIMESTAMP ELSE last_status_change END WHERE id=$1", target.id); err != nil { break }
+				if p.nodeSync && target.status=="limited" && target.disconnectLimited {
+					if err = p.enqueueAdminUsers(r.Context(),tx,target.id); err != nil { break }
+				}
+			}
+		case "disable_admins", "enable_admins":
+			status := "active"
+			if action == "disable_admins" { status = "disabled" }
+			changedNames = []string{}
+			for _, target := range targets {
+				if target.status == status { continue }
+				if _, err = tx.ExecContext(r.Context(), "UPDATE admins SET status=$1::adminstatus,last_status_change=CURRENT_TIMESTAMP WHERE id=$2",status,target.id); err != nil { break }
+				changedNames = append(changedNames,target.username)
+				if p.nodeSync && target.disconnectDisabled {
+					if err = p.enqueueAdminUsers(r.Context(),tx,target.id); err != nil { break }
+				}
+			}
+		case "disable_users", "activate_users", "delete_users":
+			userIDs := []int64{}
+			rows, err = tx.QueryContext(r.Context(), "SELECT id FROM users WHERE admin_id=ANY($1) ORDER BY id FOR UPDATE", input.IDs)
+			if err == nil {
+				for rows.Next() {
+					var id int64
+					if err = rows.Scan(&id); err != nil { break }
+					userIDs = append(userIDs,id)
+				}
+				if err == nil { err = rows.Err() }
+				rows.Close()
+			}
+			if err == nil && action == "disable_users" {
+				_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='disabled'::userstatus,edit_at=CURRENT_TIMESTAMP WHERE admin_id=ANY($1) AND status='active'",input.IDs)
+			}
+			if err == nil && action == "activate_users" {
+				_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='active'::userstatus,edit_at=CURRENT_TIMESTAMP WHERE admin_id=ANY($1) AND status='disabled'",input.IDs)
+			}
+			if err == nil && action == "delete_users" && len(userIDs)>0 {
+				_, err = tx.ExecContext(r.Context(), "DELETE FROM users_groups_association WHERE user_id=ANY($1)",userIDs)
+				if err == nil { _, err = tx.ExecContext(r.Context(), "DELETE FROM users WHERE id=ANY($1)",userIDs) }
+			}
+			if err == nil && p.nodeSync {
+				for _, id := range userIDs {
+					if err = p.enqueue(tx,id,""); err != nil { break }
+				}
+			}
+		default:
+			fail(w, http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		reply(w, http.StatusOK, object{"admins": changedNames, "count": len(changedNames)})
+	}
+}
+
+func (p *panel) enqueueAdminUsers(ctx context.Context, tx *sql.Tx, adminID int64) error {
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM users WHERE admin_id=$1 ORDER BY id", adminID)
+	if err != nil { return err }
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil { return err }
+		if err := p.enqueue(tx,id,""); err != nil { return err }
+	}
+	return rows.Err()
 }
 
 func (p *panel) resetAdminUsage(w http.ResponseWriter, r *http.Request) {
