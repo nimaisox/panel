@@ -116,3 +116,50 @@ func TestStandalone(t *testing.T) {
 	exec("UPDATE admins SET status='active',hashed_password='changed'")
 	request("/api/admin", "", 401)
 }
+
+func TestOwnerAPIKeyAuthenticationAndRequestLimit(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "ownerkey", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	raw := "pg_key_123e4567-e89b-42d3-a456-426614174000"
+	hash, ok := apiKeyHash(raw)
+	if !ok {
+		t.Fatal("test API key is invalid")
+	}
+	db, err := database(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO api_keys(admin_id,name,key_hash,api_key_trimmed,permissions,created_at,inherit_permissions,max_requests,delete_on_limit)
+		VALUES(1,'test-key',$1,'pg_key_123***000', '{}'::json,now(),true,1,false)`, hash); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(key string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/admin", nil)
+		r.Header.Set("X-Api-Key", key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("API key request got %d, want %d: %s", w.Code, status, w.Body.String())
+		}
+	}
+	request("invalid", 401)
+	request(raw, 200)
+	request(raw, 401)
+	var count int
+	if err := db.QueryRow("SELECT request_count FROM api_keys WHERE name='test-key'").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("request_count=%d, want 1", count)
+	}
+}
