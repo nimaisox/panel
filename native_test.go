@@ -287,6 +287,18 @@ func TestAdminRoleManagement(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	requestAPIKey := func(method, path, body, apiKey string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Api-Key", apiKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s with API key got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
 	loginReq := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=roleowner&password=example"))
 	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	loginRes := httptest.NewRecorder()
@@ -420,9 +432,9 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", managerAuth.Token, http.StatusNotFound)
 	request("GET", "/api/users/simple", "", managerAuth.Token, http.StatusOK)
-	request("GET", "/api/api_keys", "", managerKey.Secret, http.StatusForbidden)
-	request("POST", "/api/api_key", `{"name":"inherited-from-key","inherit_permissions":true}`, managerKey.Secret, http.StatusForbidden)
-	request("POST", "/api/api_key", `{"name":"escalated-from-key","inherit_permissions":false,"permissions":{"users":{"delete":true}}}`, managerKey.Secret, http.StatusForbidden)
+	requestAPIKey("GET", "/api/api_keys", "", managerKey.Secret, http.StatusForbidden)
+	requestAPIKey("POST", "/api/api_key", `{"name":"inherited-from-key","inherit_permissions":true}`, managerKey.Secret, http.StatusForbidden)
+	requestAPIKey("POST", "/api/api_key", `{"name":"escalated-from-key","inherit_permissions":false,"permissions":{"users":{"delete":true}}}`, managerKey.Secret, http.StatusForbidden)
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusOK)
 	request("PATCH", "/api/api_key/"+strconv.FormatInt(key.ID, 10), `{"note":"updated","status":"disabled"}`, login.Token, http.StatusOK)
 	rotated := request("POST", "/api/api_key/"+strconv.FormatInt(key.ID, 10)+"/revoke", "", login.Token, http.StatusOK)
