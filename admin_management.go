@@ -244,7 +244,7 @@ func (p *panel) createAdmin(w http.ResponseWriter, r *http.Request) {
 	var id int64
 	err = p.db.QueryRowContext(r.Context(), `INSERT INTO admins
 		(username,hashed_password,role_id,status,data_limit,telegram_id,discord_webhook,sub_template,sub_domain,profile_title,support_url,custom_variables,note,notification_enable,permission_overrides,created_at)
-		VALUES($1,$2,$3,$4::adminstatus,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,CURRENT_TIMESTAMP)
+		VALUES($1,$2,$3,$4::adminstatus,$5,$6,$7,$8,$9,$10,$11,$12::json,$13,$14::jsonb,$15::jsonb,CURRENT_TIMESTAMP)
 		RETURNING id`,
 		input.Username, string(hash), *input.RoleID, status, dataLimit, telegram, webhook, subTemplate, subDomain, profileTitle, supportURL, customVars, note, notification, overrides).Scan(&id)
 	if err != nil {
