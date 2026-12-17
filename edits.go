@@ -330,7 +330,20 @@ func (p *panel) modify(action string) http.HandlerFunc {
 				}
 				roleHWID = value
 			}
-			code, limitErr := enforceUserRoleLimits(tx, adminID, action == "create", id, v.Limit, roleExpire, roleHWID, v.Groups, v.Groups != nil, v.Strategy, v.NextPlan)
+			if action == "create" || v.HWID != nil {
+				var code int
+				var limitErr error
+				roleHWID, code, limitErr = validateUserHWIDWrite(tx, adminID, id, action == "create", roleHWID)
+				if limitErr != nil {
+					if code == 503 {
+						fail(w, 503)
+					} else {
+						reply(w, code, object{"detail": limitErr.Error()})
+					}
+					return
+				}
+			}
+			code, limitErr := enforceUserRoleLimits(tx, adminID, action == "create", id, v.Limit, roleExpire, roleHWID, v.Groups, v.Groups != nil, v.Strategy, v.NextPlan, v.HWID != nil)
 			if limitErr != nil {
 				if code == 503 {
 					fail(w, http.StatusServiceUnavailable)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -17,7 +18,7 @@ type effectiveUserLimits struct {
 }
 
 func enforceUserRoleLimits(tx *sql.Tx, adminID int64, creating bool, currentUserID int64, limit *int64, expire *time.Time,
-	hwid *int, groups []int64, groupsProvided bool, strategy *string, nextPlan json.RawMessage) (int, error) {
+	hwid *int, groups []int64, groupsProvided bool, strategy *string, nextPlan json.RawMessage, hwidChanged ...bool) (int, error) {
 	var v effectiveUserLimits
 	var allowedRaw []byte
 	query := "SELECT role.is_owner, " +
@@ -88,19 +89,17 @@ func enforceUserRoleLimits(tx *sql.Tx, adminID int64, creating bool, currentUser
 			}
 		}
 	}
-	if creating || hwid != nil {
-		value := 0
+	if creating || hwid != nil || (len(hwidChanged) > 0 && hwidChanged[0]) {
+		if v.hwidMax.Valid && (hwid == nil || *hwid <= 0) {
+			return 400, fmt.Errorf("HWID limit cannot be unlimited; maximum is %d", v.hwidMax.Int64)
+		}
 		if hwid != nil {
-			value = *hwid
-		}
-		if v.hwidMax.Valid && value <= 0 {
-			return 400, errors.New("HWID limit cannot be unlimited for this role")
-		}
-		if v.hwidMin.Valid && int64(value) < v.hwidMin.Int64 {
-			return 400, errors.New("HWID limit is below the role minimum")
-		}
-		if value > 0 && v.hwidMax.Valid && int64(value) > v.hwidMax.Int64 {
-			return 400, errors.New("HWID limit exceeds the role maximum")
+			if v.hwidMin.Valid && int64(*hwid) < v.hwidMin.Int64 {
+				return 400, fmt.Errorf("HWID limit must be at least %d", v.hwidMin.Int64)
+			}
+			if v.hwidMax.Valid && int64(*hwid) > v.hwidMax.Int64 {
+				return 400, fmt.Errorf("HWID limit cannot exceed %d", v.hwidMax.Int64)
+			}
 		}
 	}
 	if strategy != nil && *strategy != "no_reset" && !v.canResetStrategy {

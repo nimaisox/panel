@@ -15,11 +15,13 @@ type hwidPolicy struct {
 	Forced        bool   `json:"forced"`
 	RequireManual bool   `json:"require_hwid_for_manual_sub"`
 	Fallback      *int64 `json:"fallback_limit"`
+	Min           *int64 `json:"min_limit"`
+	Max           *int64 `json:"max_limit"`
 	Mode          string `json:"mode"`
 }
 
-func subscriptionHWIDPolicy(globalRaw, roleRaw []byte, userLimit *int64, manual bool) (enabled, forced bool, limit int64, err error) {
-	global := hwidPolicy{Enabled: true}
+func resolveHWIDPolicy(globalRaw, roleRaw []byte) (global hwidPolicy, effective *hwidPolicy, err error) {
+	global = hwidPolicy{Enabled: true}
 	role := hwidPolicy{Enabled: true, Mode: "use_global"}
 	if err = json.Unmarshal(globalRaw, &global); err != nil {
 		return
@@ -27,18 +29,34 @@ func subscriptionHWIDPolicy(globalRaw, roleRaw []byte, userLimit *int64, manual 
 	if err = json.Unmarshal(roleRaw, &role); err != nil {
 		return
 	}
-	effective := global
+	effective = &global
 	switch role.Mode {
 	case "disabled":
-		return false, false, 0, nil
+		effective = nil
 	case "override":
-		effective.Enabled = true
-		effective.Forced = role.Forced
+		merged := global
+		merged.Enabled = true
+		merged.Forced = role.Forced
 		if role.Fallback != nil {
-			effective.Fallback = role.Fallback
+			merged.Fallback = role.Fallback
 		}
+		if role.Min != nil {
+			merged.Min = role.Min
+		}
+		if role.Max != nil {
+			merged.Max = role.Max
+		}
+		effective = &merged
 	}
-	if !effective.Enabled || (userLimit != nil && *userLimit == 0) {
+	return
+}
+
+func subscriptionHWIDPolicy(globalRaw, roleRaw []byte, userLimit *int64, manual bool) (enabled, forced bool, limit int64, err error) {
+	global, effective, err := resolveHWIDPolicy(globalRaw, roleRaw)
+	if err != nil {
+		return false, false, 0, err
+	}
+	if effective == nil || !effective.Enabled || (userLimit != nil && *userLimit == 0) {
 		return false, false, 0, nil
 	}
 	if userLimit != nil {
