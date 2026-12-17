@@ -347,10 +347,6 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("isOwner") != "true" {
-		fail(w, http.StatusForbidden)
-		return
-	}
 	offset, limit := 0, 50
 	if r.URL.Query().Has("offset") {
 		n, err := strconv.Atoi(r.URL.Query().Get("offset"))
@@ -370,6 +366,10 @@ func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	conditions := []string{"TRUE"}
 	args := []any{}
+	if r.PathValue("isOwner") != "true" {
+		conditions = append(conditions, "admin_id=$1")
+		args = append(args, r.PathValue("ownerID"))
+	}
 	if value := r.URL.Query().Get("key_id"); value != "" {
 		id, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || id < 1 {
@@ -426,17 +426,19 @@ func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) getAPIKey(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("isOwner") != "true" {
-		fail(w, http.StatusForbidden)
-		return
-	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		fail(w, http.StatusUnprocessableEntity)
 		return
 	}
 	var raw []byte
-	err = p.db.QueryRowContext(r.Context(), "SELECT "+apiKeyResponseSQL+" FROM api_keys k WHERE k.id=$1", id).Scan(&raw)
+	query := "SELECT " + apiKeyResponseSQL + " FROM api_keys k WHERE k.id=$1"
+	args := []any{id}
+	if r.PathValue("isOwner") != "true" {
+		query += " AND k.admin_id=$2"
+		args = append(args, r.PathValue("ownerID"))
+	}
+	err = p.db.QueryRowContext(r.Context(), query, args...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound)
 		return
@@ -449,14 +451,6 @@ func (p *panel) getAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("isOwner") != "true" {
-		fail(w, http.StatusForbidden)
-		return
-	}
-	if r.PathValue("apiKeyID") != "" {
-		fail(w, http.StatusForbidden)
-		return
-	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -477,8 +471,9 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	var currentAdminID int64
 	var currentInherit bool
-	err = p.db.QueryRowContext(r.Context(), "SELECT admin_id,inherit_permissions FROM api_keys WHERE id=$1", id).
-		Scan(&currentAdminID, &currentInherit)
+	var currentPermissions []byte
+	err = p.db.QueryRowContext(r.Context(), "SELECT admin_id,inherit_permissions,permissions::text FROM api_keys WHERE id=$1", id).
+		Scan(&currentAdminID, &currentInherit, &currentPermissions)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound)
 		return
@@ -487,17 +482,50 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable)
 		return
 	}
-	if currentAdminID != ownerID || (input.AdminID != nil && *input.AdminID != ownerID) {
-		fail(w, http.StatusForbidden)
+	isOwner := r.PathValue("isOwner") == "true"
+	if !isOwner && currentAdminID != ownerID {
+		fail(w, http.StatusNotFound)
 		return
 	}
 	if input.AdminID != nil {
+		if !isOwner && *input.AdminID != ownerID {
+			fail(w, http.StatusForbidden)
+			return
+		}
 		currentAdminID = *input.AdminID
 	}
 	if input.Name == nil && input.Note == nil && input.Permissions == nil && input.Inherit == nil &&
 		input.ExpireDate == nil && input.MaxRequests == nil && input.DeleteOnLimit == nil && input.Status == nil && input.AdminID == nil {
 		fail(w, http.StatusUnprocessableEntity)
 		return
+	}
+	inherit := currentInherit
+	if input.Inherit != nil {
+		inherit = *input.Inherit
+	}
+	if r.PathValue("apiKeyID") != "" && inherit {
+		reply(w, http.StatusForbidden, object{"detail": "API keys cannot manage inheriting API keys"})
+		return
+	}
+	if !inherit && (input.Permissions != nil || input.Inherit != nil || (input.AdminID != nil && *input.AdminID != ownerID)) {
+		requested := currentPermissions
+		if input.Permissions != nil {
+			requested = input.Permissions
+		}
+		creatorPermissions, ok := p.effectiveAdminPermissions(r)
+		if !ok || !apiKeyPermissionSubset(requested, creatorPermissions, isOwner) {
+			fail(w, http.StatusForbidden)
+			return
+		}
+		targetPermissions, targetIsOwner, err := p.adminPermissions(r.Context(), currentAdminID)
+		if err != nil {
+			fail(w, http.StatusNotFound)
+			return
+		}
+		if !apiKeyPermissionSubset(requested, targetPermissions, targetIsOwner) {
+			fail(w, http.StatusForbidden)
+			return
+		}
 	}
 	if input.Name != nil {
 		var duplicate bool
@@ -511,10 +539,6 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusConflict)
 			return
 		}
-	}
-	inherit := currentInherit
-	if input.Inherit != nil {
-		inherit = *input.Inherit
 	}
 	var permissions any
 	if input.Permissions != nil {
@@ -570,22 +594,43 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, json.RawMessage(raw))
 }
 
-func (p *panel) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("isOwner") != "true" {
-		fail(w, http.StatusForbidden)
-		return
+
+func (p *panel) apiKeyManagementTargetAllowed(r *http.Request, id int64) bool {
+	if r.PathValue("isOwner") == "true" {
+		return true
 	}
-	if !p.write {
-		fail(w, http.StatusServiceUnavailable)
-		return
+	var adminID int64
+	var inherit bool
+	err := p.db.QueryRowContext(r.Context(), "SELECT admin_id,inherit_permissions FROM api_keys WHERE id=$1", id).Scan(&adminID, &inherit)
+	if err != nil || adminID <= 0 || adminID != mustAdminID(r) {
+		return false
 	}
 	if r.PathValue("apiKeyID") != "" {
-		fail(w, http.StatusForbidden)
+		keyID, _ := strconv.ParseInt(r.PathValue("apiKeyID"), 10, 64)
+		if inherit || keyID != id {
+			return false
+		}
+	}
+	return true
+}
+
+func mustAdminID(r *http.Request) int64 {
+	id, _ := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
+	return id
+}
+
+func (p *panel) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
+	if !p.write {
+		fail(w, http.StatusServiceUnavailable)
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
+	if !p.apiKeyManagementTargetAllowed(r, id) {
+		fail(w, http.StatusForbidden)
 		return
 	}
 	rawKey, hash, ok := newAPIKey()
@@ -619,16 +664,8 @@ func (p *panel) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("isOwner") != "true" {
-		fail(w, http.StatusForbidden)
-		return
-	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
-		return
-	}
-	if r.PathValue("apiKeyID") != "" {
-		fail(w, http.StatusForbidden)
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -636,7 +673,17 @@ func (p *panel) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity)
 		return
 	}
-	res, err := p.db.ExecContext(r.Context(), "DELETE FROM api_keys WHERE id=$1", id)
+	if !p.apiKeyManagementTargetAllowed(r, id) {
+		fail(w, http.StatusForbidden)
+		return
+	}
+	query := "DELETE FROM api_keys WHERE id=$1"
+	args := []any{id}
+	if r.PathValue("isOwner") != "true" {
+		query += " AND admin_id=$2"
+		args = append(args, r.PathValue("ownerID"))
+	}
+	res, err := p.db.ExecContext(r.Context(), query, args...)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -650,16 +697,8 @@ func (p *panel) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) bulkDeleteAPIKeys(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("isOwner") != "true" {
-		fail(w, http.StatusForbidden)
-		return
-	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
-		return
-	}
-	if r.PathValue("apiKeyID") != "" {
-		fail(w, http.StatusForbidden)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -691,7 +730,13 @@ func (p *panel) bulkDeleteAPIKeys(w http.ResponseWriter, r *http.Request) {
 	names := []string{}
 	for _, id := range input.IDs {
 		var name string
-		err = tx.QueryRowContext(r.Context(), "DELETE FROM api_keys WHERE id=$1 RETURNING name", id).Scan(&name)
+		query := "DELETE FROM api_keys WHERE id=$1"
+		args := []any{id}
+		if r.PathValue("isOwner") != "true" {
+			query += " AND admin_id=$2"
+			args = append(args, r.PathValue("ownerID"))
+		}
+		err = tx.QueryRowContext(r.Context(), query+" RETURNING name", args...).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
 			fail(w, http.StatusNotFound)
 			return
