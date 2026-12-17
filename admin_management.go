@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -123,9 +122,6 @@ func (p *panel) adminManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/admin/by-id/{id}", p.protected(p.deleteAdmin))
 }
 
-func (p *panel) adminDetails(ctx interface{ Done() <-chan struct{} }, id int64) ([]byte, error) {
-	return nil, errors.New("unimplemented")
-}
 
 func (p *panel) createAdmin(w http.ResponseWriter, r *http.Request) {
 	if !p.write {
@@ -341,7 +337,7 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 	_, err = p.db.ExecContext(r.Context(), `UPDATE admins SET
 		hashed_password=COALESCE($2,hashed_password),
 		role_id=COALESCE($3,role_id),
-		data_limit=COALESCE($4,data_limit),
+		data_limit=CASE WHEN $16 THEN $4 ELSE data_limit END,
 		telegram_id=COALESCE($5,telegram_id),
 		discord_webhook=COALESCE($6,discord_webhook),
 		sub_template=COALESCE($7,sub_template),
@@ -356,7 +352,7 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		password_reset_at=CASE WHEN $2 IS NOT NULL THEN CURRENT_TIMESTAMP ELSE password_reset_at END,
 		last_status_change=CASE WHEN $15 IS NOT NULL AND $15::adminstatus<>status THEN CURRENT_TIMESTAMP ELSE last_status_change END
 		WHERE id=$1`,
-		id, passwordHash, roleID, dataLimit, telegram, webhook, subTemplate, subDomain, profileTitle, supportURL, customVars, note, notification, overrides, status)
+		id, passwordHash, roleID, dataLimit, telegram, webhook, subTemplate, subDomain, profileTitle, supportURL, customVars, note, notification, overrides, status, input.DataLimit != nil)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -367,7 +363,12 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		_, err = p.db.ExecContext(r.Context(), `UPDATE admins SET status=CASE
 			WHEN status='disabled' THEN status
 			WHEN data_limit IS NOT NULL AND data_limit>0 AND used_traffic>=data_limit THEN 'limited'::adminstatus
-			ELSE 'active'::adminstatus END
+			ELSE 'active'::adminstatus END,
+			last_status_change=CASE
+				WHEN status='disabled' THEN last_status_change
+				WHEN data_limit IS NOT NULL AND data_limit>0 AND used_traffic>=data_limit AND status<>'limited' THEN CURRENT_TIMESTAMP
+				WHEN (data_limit IS NULL OR data_limit<=0 OR used_traffic<data_limit) AND status='limited' THEN CURRENT_TIMESTAMP
+				ELSE last_status_change END
 			WHERE id=$1`, id)
 		if err != nil { fail(w, http.StatusServiceUnavailable); return }
 	}
@@ -477,4 +478,3 @@ func (p *panel) listAdminsSimple(w http.ResponseWriter,r *http.Request) {
 	reply(w,200,object{"admins":items,"total":total})
 }
 
-var _ = time.Now
