@@ -110,8 +110,8 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 			}
 		} else {
 			onHoldDuration = nil
-			if duration, ok := nextExpire.(int64); ok && duration > 0 {
-				expireSQL = duration
+			if nextExpire.Valid && nextExpire.Int64 > 0 {
+				expireSQL = nextExpire.Int64
 			}
 		}
 
