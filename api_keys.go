@@ -153,7 +153,7 @@ func (p *panel) apiKeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("PATCH /api/api_key/{id}", p.protected(p.modifyAPIKey))
 	m.HandleFunc("POST /api/api_key/{id}/revoke", p.protected(p.revokeAPIKey))
 	m.HandleFunc("DELETE /api/api_key/{id}", p.protected(p.deleteAPIKey))
-	m.HandleFunc("POST /api/api_keys/bulk/delete", p.protected(p.bulkDeleteAPIKeys))
+	m.HandleFunc("POST /api/api_key/s/bulk/delete", p.protected(p.bulkDeleteAPIKeys))
 }
 
 func apiKeyPermissionSubset(requestedRaw, ceilingRaw []byte, owner bool) bool {

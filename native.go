@@ -141,19 +141,20 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	var keyID, adminID int64
 	var username string
 	var maxRequests sql.NullInt64
-	var deleteOnLimit, inheritPermissions, isOwner bool
+	var deleteOnLimit, inheritPermissions, isOwner, disabledWhenLimited bool
+	var adminStatus string
 	var rolePermissions, keyPermissions []byte
 	err = tx.QueryRowContext(r.Context(), `SELECT k.id,a.id,a.username,k.max_requests,k.delete_on_limit,
-		k.inherit_permissions,role.is_owner,role.permissions::text,k.permissions::text
+		k.inherit_permissions,role.is_owner,role.disabled_when_limited,a.status::text,role.permissions::text,k.permissions::text
 		FROM api_keys k
 		JOIN admins a ON a.id=k.admin_id
 		JOIN admin_roles role ON role.id=a.role_id
 		WHERE k.key_hash=$1 AND k.status='active'
-		AND a.status='active'
+		AND a.status<>'disabled'
 		AND (k.expire_date IS NULL OR k.expire_date>CURRENT_TIMESTAMP)
 		AND (k.max_requests IS NULL OR k.request_count<k.max_requests)
 		FOR UPDATE OF k`, hash).Scan(&keyID, &adminID, &username, &maxRequests, &deleteOnLimit,
-		&inheritPermissions, &isOwner, &rolePermissions, &keyPermissions)
+		&inheritPermissions, &isOwner, &disabledWhenLimited, &adminStatus, &rolePermissions, &keyPermissions)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 401)
 		return false
@@ -164,7 +165,13 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	}
 	permissions := rolePermissions
 	if !inheritPermissions {
-		permissions = keyPermissions
+		var ok bool
+		permissions, ok = intersectAPIKeyPermissions(keyPermissions, rolePermissions)
+		if !ok {
+			fail(w, http.StatusForbidden)
+			return false
+		}
+		isOwner = false
 	}
 	// Make the authenticated principal available to scope checks before
 	// evaluating the requested route.
@@ -174,6 +181,14 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	if !apiKeyAllows(r, permissions) {
 		fail(w, 403)
 		return false
+	}
+	if !isOwner && adminStatus == "limited" {
+		permission, mapped := apiRoutePermission(r)
+		readOnly := (r.URL.Path == "/api/admin" && r.Method == http.MethodGet) || (mapped && (permission.Action == "read" || permission.Action == "read_simple" || permission.Action == "read_general" || permission.Action == "logs" || permission.Action == "stats"))
+		if disabledWhenLimited || !readOnly {
+			fail(w, http.StatusForbidden)
+			return false
+		}
 	}
 	r.SetPathValue("apiKeyID", strconv.FormatInt(keyID, 10))
 	var requestCount int64
@@ -198,6 +213,49 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	r.SetPathValue("apiKeyInherit", strconv.FormatBool(inheritPermissions))
 	r.SetPathValue("apiKeyPermissions", string(permissions))
 	return true
+}
+
+
+func permissionScope(raw json.RawMessage) (int, bool) {
+	var scoped map[string]json.RawMessage
+	if json.Unmarshal(raw, &scoped) != nil || len(scoped) != 1 { return 0, false }
+	var scope int
+	if json.Unmarshal(scoped["scope"], &scope) != nil || scope < 0 || scope > 2 { return 0, false }
+	return scope, true
+}
+
+// Custom keys are intersected with the current role on every request.
+func intersectAPIKeyPermissions(requestedRaw, ceilingRaw []byte) ([]byte, bool) {
+	var requested, ceiling map[string]map[string]json.RawMessage
+	if json.Unmarshal(requestedRaw, &requested) != nil || json.Unmarshal(ceilingRaw, &ceiling) != nil { return nil, false }
+	effective := make(map[string]map[string]any)
+	for resource, actions := range requested {
+		for action, value := range actions {
+			if len(value) == 0 || string(value) == "null" { continue }
+			granted, exists := ceiling[resource][action]
+			if !exists || len(granted) == 0 || string(granted) == "null" { continue }
+			var wantBool, haveBool bool
+			wantIsBool := json.Unmarshal(value, &wantBool) == nil
+			haveIsBool := json.Unmarshal(granted, &haveBool) == nil
+			if wantIsBool && !wantBool || haveIsBool && !haveBool { continue }
+			wantScope, wantScoped := permissionScope(value)
+			haveScope, haveScoped := permissionScope(granted)
+			if wantIsBool && haveIsBool {
+				if wantBool && haveBool {
+					if effective[resource] == nil { effective[resource] = map[string]any{} }
+					effective[resource][action] = true
+				}
+				continue
+			}
+			if wantIsBool && wantBool { wantScope, wantScoped = 2, true }
+			if haveIsBool && haveBool { haveScope, haveScoped = 2, true }
+			if !wantScoped || !haveScoped { continue }
+			if effective[resource] == nil { effective[resource] = map[string]any{} }
+			effective[resource][action] = map[string]int{"scope": min(wantScope, haveScope)}
+		}
+	}
+	raw, err := json.Marshal(effective)
+	return raw, err == nil
 }
 
 type apiPermission struct {
@@ -296,6 +354,9 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 	if strings.Contains(path, "active_next") {
 		action = "activate_next_plan"
 	}
+	if strings.Contains(path, "/set_owner") {
+		action = "set_owner"
+	}
 	if strings.Contains(path, "reconnect") {
 		action = "reconnect"
 	}
@@ -387,7 +448,12 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		case r.Method == http.MethodPost &&
 			(pattern == "POST /api/user/{username}/reset" || pattern == "POST /api/user/{username}/revoke_sub" ||
 				pattern == "POST /api/user/by-username/{username}/reset" || pattern == "POST /api/user/by-username/{username}/revoke_sub" ||
-				pattern == "POST /api/user/by-id/{uid}/reset" || pattern == "POST /api/user/by-id/{uid}/revoke_sub"):
+				pattern == "POST /api/user/by-id/{uid}/reset" || pattern == "POST /api/user/by-id/{uid}/revoke_sub" ||
+				pattern == "POST /api/user/s/bulk/delete" || pattern == "POST /api/user/s/bulk/reset" ||
+				pattern == "POST /api/user/s/bulk/disable" || pattern == "POST /api/user/s/bulk/enable" ||
+				pattern == "POST /api/user/s/bulk/revoke_sub"):
+			ownRoute = true
+		case r.Method == http.MethodPut && pattern == "PUT /api/user/s/bulk/set_owner":
 			ownRoute = true
 		}
 		if ownRoute {
@@ -430,14 +496,14 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		var hash, adminStatus string
-		var valid, isOwner bool
+		var valid, isOwner, disabledWhenLimited bool
 		var permissions []byte
 		err = p.db.QueryRowContext(r.Context(), `SELECT a.hashed_password,
 			a.password_reset_at IS NULL OR a.password_reset_at<=to_timestamp($2),
-			a.status::text,role.is_owner,role.permissions::text
+			a.status::text,role.is_owner,role.disabled_when_limited,role.permissions::text
 			FROM admins a JOIN admin_roles role ON role.id=a.role_id
 			WHERE a.username=$1 AND a.id=$3`, c.Subject, c.IssuedAt.Unix(), c.ID).
-			Scan(&hash, &valid, &adminStatus, &isOwner, &permissions)
+			Scan(&hash, &valid, &adminStatus, &isOwner, &disabledWhenLimited, &permissions)
 		if err != nil || !valid || !hmac.Equal([]byte(binding(key, hash)), []byte(c.Binding)) {
 			fail(w, http.StatusUnauthorized)
 			return
@@ -445,6 +511,14 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 		if adminStatus == "disabled" {
 			fail(w, http.StatusForbidden)
 			return
+		}
+		if !isOwner && adminStatus == "limited" {
+			permission, mapped := apiRoutePermission(r)
+			readOnly := (r.URL.Path == "/api/admin" && r.Method == http.MethodGet) || (mapped && (permission.Action == "read" || permission.Action == "read_simple" || permission.Action == "read_general" || permission.Action == "logs" || permission.Action == "stats"))
+			if disabledWhenLimited || !readOnly {
+				fail(w, http.StatusForbidden)
+				return
+			}
 		}
 		r.SetPathValue("owner", c.Subject)
 		r.SetPathValue("ownerID", strconv.FormatInt(c.ID, 10))
@@ -463,6 +537,7 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 func (p *panel) routes(public http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	p.userRoutes(mux)
+	p.bulkUserRoutes(mux)
 	p.historyRoutes(mux)
 	p.hostRoutes(mux)
 	p.nodeRoutes(mux)

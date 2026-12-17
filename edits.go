@@ -274,6 +274,30 @@ func (p *panel) modify(action string) http.HandlerFunc {
 				}
 				expiry = t.UTC()
 			}
+			adminID, parseErr := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
+			if parseErr != nil || adminID <= 0 {
+				fail(w, http.StatusForbidden)
+				return
+			}
+			var roleExpire *time.Time
+			if expiry != nil {
+				value := expiry.(time.Time)
+				roleExpire = &value
+			}
+			var roleHWID *int
+			if v.HWID != nil {
+				var value *int
+				if json.Unmarshal(v.HWID, &value) != nil {
+					fail(w, http.StatusUnprocessableEntity)
+					return
+				}
+				roleHWID = value
+			}
+			code, limitErr := enforceUserRoleLimits(tx, adminID, action == "create", v.Limit, roleExpire, roleHWID, v.Groups, v.Groups != nil, v.Strategy, v.NextPlan)
+			if limitErr != nil {
+				if code == 503 { fail(w, http.StatusServiceUnavailable) } else { reply(w, code, object{"detail": limitErr.Error()}) }
+				return
+			}
 			_, err = tx.Exec(`UPDATE users SET note=coalesce($1,note),status=coalesce($2,status),data_limit=nullif(coalesce($3,data_limit),0),expire=CASE WHEN $4 THEN $5 ELSE expire END WHERE id=$6`, v.Note, v.Status, v.Limit, v.Expire != nil, expiry, id)
 			if err == nil && v.Groups != nil {
 				if _, err = tx.Exec("DELETE FROM users_groups_association WHERE user_id=$1", id); err != nil {
@@ -292,7 +316,16 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			fail(w, 409)
 			return
 		}
-		_, err = tx.Exec(`UPDATE users SET edit_at=CURRENT_TIMESTAMP,status=CASE WHEN status='active' AND expire<=CURRENT_TIMESTAMP THEN 'expired' WHEN status='active' AND data_limit>0 AND used_traffic>=data_limit THEN 'limited' ELSE status END WHERE id=$1`, id)
+		_, err = tx.Exec(`UPDATE users SET edit_at=CURRENT_TIMESTAMP,status=CASE
+			WHEN status='active' AND expire<=CURRENT_TIMESTAMP THEN 'expired'::userstatus
+			WHEN status='active' AND data_limit>0 AND used_traffic>=data_limit THEN 'limited'::userstatus
+			WHEN status='limited' AND (data_limit IS NULL OR data_limit<=0 OR used_traffic<data_limit) AND (expire IS NULL OR expire>CURRENT_TIMESTAMP) THEN 'active'::userstatus
+			ELSE status END,
+			last_status_change=CASE
+			WHEN status='active' AND expire<=CURRENT_TIMESTAMP THEN CURRENT_TIMESTAMP
+			WHEN status='active' AND data_limit>0 AND used_traffic>=data_limit THEN CURRENT_TIMESTAMP
+			WHEN status='limited' AND (data_limit IS NULL OR data_limit<=0 OR used_traffic<data_limit) AND (expire IS NULL OR expire>CURRENT_TIMESTAMP) THEN CURRENT_TIMESTAMP
+			ELSE last_status_change END WHERE id=$1`, id)
 		if err != nil {
 			fail(w, 503)
 			return

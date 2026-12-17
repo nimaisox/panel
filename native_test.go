@@ -372,6 +372,71 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 	}
 }
 
+func TestCustomAPIKeyPermissionsAreIntersectedWithCurrentRole(t *testing.T) {
+	requested := []byte(`{"users":{"read":{"scope":2},"update":true,"delete":true}}`)
+	ceiling := []byte(`{"users":{"read":{"scope":1},"update":{"scope":1}}}`)
+	got, ok := intersectAPIKeyPermissions(requested, ceiling)
+	if !ok { t.Fatal("intersection failed") }
+	var permissions map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(got,&permissions); err != nil { t.Fatal(err) }
+	if scope,ok:=permissionScope(permissions["users"]["read"]);!ok||scope!=1 { t.Fatalf("read scope=%d ok=%v",scope,ok) }
+	if scope,ok:=permissionScope(permissions["users"]["update"]);!ok||scope!=1 { t.Fatalf("update scope=%d ok=%v",scope,ok) }
+	if _,exists:=permissions["users"]["delete"];exists { t.Fatal("permission removed from role must not survive custom-key intersection") }
+}
+
+func TestRoleUserLimits(t *testing.T) {
+	dsn:=testDB(t)
+	if err:=initialize(dsn,"limitsowner","sample-pass-1234");err!=nil{t.Fatal(err)}
+	p,err:=connectPanel(dsn,true);if err!=nil{t.Fatal(err)};defer p.db.Close()
+	var adminID int64
+	if err=p.db.QueryRow(`INSERT INTO admins(username,role_id,created_at,hashed_password)
+ SELECT 'limited-child',2,now(),hashed_password FROM admins WHERE username='limitsowner' RETURNING id`).Scan(&adminID);err!=nil{t.Fatal(err)}
+	if _,err=p.db.Exec(`UPDATE admin_roles SET limits='{"max_users":1,"data_limit_min":100,"data_limit_max":500}'::jsonb WHERE id=2`);err!=nil{t.Fatal(err)}
+	tx,err:=p.db.BeginTx(t.Context(),nil);if err!=nil{t.Fatal(err)}
+	bad:=int64(50)
+	code,limitErr:=enforceUserRoleLimits(tx,adminID,false,&bad,nil,nil,nil,false,nil,nil);tx.Rollback()
+	if code!=400||limitErr==nil{t.Fatalf("expected data limit minimum rejection, got code=%d err=%v",code,limitErr)}
+	good:=int64(150)
+	tx,err=p.db.BeginTx(t.Context(),nil);if err!=nil{t.Fatal(err)}
+	code,limitErr=enforceUserRoleLimits(tx,adminID,true,&good,nil,nil,nil,false,nil,nil);tx.Rollback()
+	if code!=0||limitErr!=nil{t.Fatalf("valid role limits rejected: code=%d err=%v",code,limitErr)}
+	if _,err=p.db.Exec(`INSERT INTO users(username,status,used_traffic,admin_id) VALUES('quota-child-user','active',0,$1)`,adminID);err!=nil{t.Fatal(err)}
+	tx,err=p.db.BeginTx(t.Context(),nil);if err!=nil{t.Fatal(err)}
+	code,limitErr=enforceUserRoleLimits(tx,adminID,true,&good,nil,nil,nil,false,nil,nil);tx.Rollback()
+	if code!=400||limitErr==nil{t.Fatalf("expected max_users rejection, got code=%d err=%v",code,limitErr)}
+}
+
+func TestBulkUserResetAndDelete(t *testing.T) {
+	dsn:=testDB(t)
+	if err:=initialize(dsn,"bulkowner","sample-pass-1234");err!=nil{t.Fatal(err)}
+	p,err:=connectPanel(dsn,true);if err!=nil{t.Fatal(err)};defer p.db.Close()
+	if err=p.enableSync();err!=nil{t.Fatal(err)}
+	var ids []int64
+	for _,name:=range []string{"bulk-one","bulk-two"}{
+		var id int64
+		if err=p.db.QueryRow(`INSERT INTO users(username,status,used_traffic,admin_id) VALUES($1,'active',100,1) RETURNING id`,name).Scan(&id);err!=nil{t.Fatal(err)}
+		ids=append(ids,id)
+	}
+	loginReq:=httptest.NewRequest("POST","/api/admin/token",strings.NewReader("username=bulkowner&password=sample-pass-1234"))
+	loginReq.Header.Set("Content-Type","application/x-www-form-urlencoded")
+	loginRes:=httptest.NewRecorder()
+	h:=p.routes(handler(nil,"/dashboard/"));h.ServeHTTP(loginRes,loginReq)
+	if loginRes.Code!=200{t.Fatalf("login got %d: %s",loginRes.Code,loginRes.Body.String())}
+	var token struct{Token string `json:"access_token"`}
+	if err=json.Unmarshal(loginRes.Body.Bytes(),&token);err!=nil||token.Token==""{t.Fatal("missing token")}
+	call:=func(method,path,body string,want int){
+		t.Helper();req:=httptest.NewRequest(method,path,strings.NewReader(body));req.Header.Set("Authorization","Bearer "+token.Token);req.Header.Set("Content-Type","application/json")
+		res:=httptest.NewRecorder();h.ServeHTTP(res,req);if res.Code!=want{t.Fatalf("%s got %d want %d: %s",path,res.Code,want,res.Body.String())}
+	}
+	raw,_:=json.Marshal(object{"ids":ids})
+	call("POST","/api/user/s/bulk/reset",string(raw),200)
+	var used int64
+	if err=p.db.QueryRow("SELECT sum(used_traffic) FROM users WHERE id=ANY($1)",ids).Scan(&used);err!=nil||used!=0{t.Fatalf("bulk reset used=%d err=%v",used,err)}
+	if err=p.db.QueryRow("SELECT count(*) FROM user_usage_logs WHERE user_id=ANY($1)",ids).Scan(&used);err!=nil||used!=2{t.Fatalf("bulk reset logs=%d err=%v",used,err)}
+	call("POST","/api/user/s/bulk/delete",string(raw),200)
+	if err=p.db.QueryRow("SELECT count(*) FROM users WHERE id=ANY($1)",ids).Scan(&used);err!=nil||used!=0{t.Fatalf("bulk delete left %d users: %v",used,err)}
+}
+
 func TestAdminRoleManagement(t *testing.T) {
 	dsn := testDB(t)
 	if err := initialize(dsn, "roleowner", "sample-pass-1234"); err != nil {
