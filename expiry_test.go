@@ -80,7 +80,7 @@ func TestOnHoldTimeoutDisableAndDelete(t *testing.T) {
 			if err := p.enableSync(); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := p.db.Exec(`UPDATE settings SET general=jsonb_set(general::jsonb,'{on_hold_timeout_action}',to_jsonb($1::text))`, action); err != nil {
+			if _, err := p.db.Exec(`UPDATE settings SET general=(jsonb_set(general::jsonb,'{on_hold_timeout_action}',to_jsonb($1::text)))::json`, action); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := p.db.Exec(`INSERT INTO users(username,status,used_traffic,on_hold_timeout)
