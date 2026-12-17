@@ -489,6 +489,7 @@ func TestAdminManagementEndpoints(t *testing.T) {
 	request("POST", "/api/admin", `{"username":"owner-copy","password":"example","role_id":1}`, ownerToken, http.StatusForbidden)
 	request("GET", "/api/admins", "", ownerToken, http.StatusOK)
 	request("GET", "/api/admins/simple", "", ownerToken, http.StatusOK)
+	request("PUT", "/api/admin/adminowner", `{"role_id":2}`, ownerToken, http.StatusForbidden)
 	managerToken := login("manager")
 	request("GET", "/api/admins", "", managerToken, http.StatusOK)
 	request("PUT", "/api/admin/manager", `{"note":"self updated"}`, managerToken, http.StatusOK)
