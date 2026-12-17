@@ -282,6 +282,9 @@ func (p *panel) runSync(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	workers.Go(func() { p.keepAlive(ctx) })
+	if p.collectUsage {
+		workers.Go(func() { p.runUsage(ctx) })
+	}
 	slots := make(chan struct{}, 4)
 	var active sync.Map
 	ticker := time.NewTicker(2 * time.Second)

@@ -17,11 +17,12 @@ import (
 
 type object = map[string]any
 type panel struct {
-	subPath  string
-	db       *sql.DB
-	slots    chan struct{}
-	write    bool
-	nodeSync bool
+	subPath      string
+	db           *sql.DB
+	slots        chan struct{}
+	write        bool
+	nodeSync     bool
+	collectUsage bool
 }
 type identity struct {
 	jwt.RegisteredClaims

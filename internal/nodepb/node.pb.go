@@ -21,6 +21,64 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type StatType int32
+
+const (
+	StatType_Outbounds StatType = 0
+	StatType_Outbound  StatType = 1
+	StatType_Inbounds  StatType = 2
+	StatType_Inbound   StatType = 3
+	StatType_UsersStat StatType = 4
+	StatType_UserStat  StatType = 5
+)
+
+// Enum value maps for StatType.
+var (
+	StatType_name = map[int32]string{
+		0: "Outbounds",
+		1: "Outbound",
+		2: "Inbounds",
+		3: "Inbound",
+		4: "UsersStat",
+		5: "UserStat",
+	}
+	StatType_value = map[string]int32{
+		"Outbounds": 0,
+		"Outbound":  1,
+		"Inbounds":  2,
+		"Inbound":   3,
+		"UsersStat": 4,
+		"UserStat":  5,
+	}
+)
+
+func (x StatType) Enum() *StatType {
+	p := new(StatType)
+	*p = x
+	return p
+}
+
+func (x StatType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StatType) Descriptor() protoreflect.EnumDescriptor {
+	return file_node_proto_enumTypes[0].Descriptor()
+}
+
+func (StatType) Type() protoreflect.EnumType {
+	return &file_node_proto_enumTypes[0]
+}
+
+func (x StatType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StatType.Descriptor instead.
+func (StatType) EnumDescriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{0}
+}
+
 // gRPC wire contract for the panel's subset of PasarGuard Node v0.5.7.
 type Empty struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -210,16 +268,130 @@ func (x *SystemStatsResponse) GetUptime() uint64 {
 	return 0
 }
 
+type Stat struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Type          string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Link          string                 `protobuf:"bytes,3,opt,name=link,proto3" json:"link,omitempty"`
+	Value         int64                  `protobuf:"varint,4,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Stat) Reset() {
+	*x = Stat{}
+	mi := &file_node_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Stat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Stat) ProtoMessage() {}
+
+func (x *Stat) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Stat.ProtoReflect.Descriptor instead.
+func (*Stat) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Stat) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Stat) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *Stat) GetLink() string {
+	if x != nil {
+		return x.Link
+	}
+	return ""
+}
+
+func (x *Stat) GetValue() int64 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+type StatResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Stats         []*Stat                `protobuf:"bytes,1,rep,name=stats,proto3" json:"stats,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatResponse) Reset() {
+	*x = StatResponse{}
+	mi := &file_node_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatResponse) ProtoMessage() {}
+
+func (x *StatResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatResponse.ProtoReflect.Descriptor instead.
+func (*StatResponse) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *StatResponse) GetStats() []*Stat {
+	if x != nil {
+		return x.Stats
+	}
+	return nil
+}
+
 type StatRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Reset_        bool                   `protobuf:"varint,2,opt,name=reset,proto3" json:"reset,omitempty"`
+	Type          StatType               `protobuf:"varint,3,opt,name=type,proto3,enum=service.StatType" json:"type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatRequest) Reset() {
 	*x = StatRequest{}
-	mi := &file_node_proto_msgTypes[3]
+	mi := &file_node_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -231,7 +403,7 @@ func (x *StatRequest) String() string {
 func (*StatRequest) ProtoMessage() {}
 
 func (x *StatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[3]
+	mi := &file_node_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -244,7 +416,7 @@ func (x *StatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatRequest.ProtoReflect.Descriptor instead.
 func (*StatRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{3}
+	return file_node_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *StatRequest) GetName() string {
@@ -252,6 +424,20 @@ func (x *StatRequest) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *StatRequest) GetReset_() bool {
+	if x != nil {
+		return x.Reset_
+	}
+	return false
+}
+
+func (x *StatRequest) GetType() StatType {
+	if x != nil {
+		return x.Type
+	}
+	return StatType_Outbounds
 }
 
 type OnlineStatResponse struct {
@@ -264,7 +450,7 @@ type OnlineStatResponse struct {
 
 func (x *OnlineStatResponse) Reset() {
 	*x = OnlineStatResponse{}
-	mi := &file_node_proto_msgTypes[4]
+	mi := &file_node_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -276,7 +462,7 @@ func (x *OnlineStatResponse) String() string {
 func (*OnlineStatResponse) ProtoMessage() {}
 
 func (x *OnlineStatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[4]
+	mi := &file_node_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -289,7 +475,7 @@ func (x *OnlineStatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OnlineStatResponse.ProtoReflect.Descriptor instead.
 func (*OnlineStatResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{4}
+	return file_node_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *OnlineStatResponse) GetName() string {
@@ -316,7 +502,7 @@ type StatsOnlineIpListResponse struct {
 
 func (x *StatsOnlineIpListResponse) Reset() {
 	*x = StatsOnlineIpListResponse{}
-	mi := &file_node_proto_msgTypes[5]
+	mi := &file_node_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -328,7 +514,7 @@ func (x *StatsOnlineIpListResponse) String() string {
 func (*StatsOnlineIpListResponse) ProtoMessage() {}
 
 func (x *StatsOnlineIpListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[5]
+	mi := &file_node_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -341,7 +527,7 @@ func (x *StatsOnlineIpListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatsOnlineIpListResponse.ProtoReflect.Descriptor instead.
 func (*StatsOnlineIpListResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{5}
+	return file_node_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *StatsOnlineIpListResponse) GetName() string {
@@ -367,7 +553,7 @@ type LatencyRequest struct {
 
 func (x *LatencyRequest) Reset() {
 	*x = LatencyRequest{}
-	mi := &file_node_proto_msgTypes[6]
+	mi := &file_node_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -379,7 +565,7 @@ func (x *LatencyRequest) String() string {
 func (*LatencyRequest) ProtoMessage() {}
 
 func (x *LatencyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[6]
+	mi := &file_node_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -392,7 +578,7 @@ func (x *LatencyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LatencyRequest.ProtoReflect.Descriptor instead.
 func (*LatencyRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{6}
+	return file_node_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *LatencyRequest) GetName() string {
@@ -417,7 +603,7 @@ type Latency struct {
 
 func (x *Latency) Reset() {
 	*x = Latency{}
-	mi := &file_node_proto_msgTypes[7]
+	mi := &file_node_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -429,7 +615,7 @@ func (x *Latency) String() string {
 func (*Latency) ProtoMessage() {}
 
 func (x *Latency) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[7]
+	mi := &file_node_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -442,7 +628,7 @@ func (x *Latency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Latency.ProtoReflect.Descriptor instead.
 func (*Latency) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{7}
+	return file_node_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Latency) GetName() string {
@@ -503,7 +689,7 @@ type LatencyResponse struct {
 
 func (x *LatencyResponse) Reset() {
 	*x = LatencyResponse{}
-	mi := &file_node_proto_msgTypes[8]
+	mi := &file_node_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -515,7 +701,7 @@ func (x *LatencyResponse) String() string {
 func (*LatencyResponse) ProtoMessage() {}
 
 func (x *LatencyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[8]
+	mi := &file_node_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -528,7 +714,7 @@ func (x *LatencyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LatencyResponse.ProtoReflect.Descriptor instead.
 func (*LatencyResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{8}
+	return file_node_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *LatencyResponse) GetLatencies() []*Latency {
@@ -547,7 +733,7 @@ type Vmess struct {
 
 func (x *Vmess) Reset() {
 	*x = Vmess{}
-	mi := &file_node_proto_msgTypes[9]
+	mi := &file_node_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +745,7 @@ func (x *Vmess) String() string {
 func (*Vmess) ProtoMessage() {}
 
 func (x *Vmess) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[9]
+	mi := &file_node_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +758,7 @@ func (x *Vmess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vmess.ProtoReflect.Descriptor instead.
 func (*Vmess) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{9}
+	return file_node_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Vmess) GetId() string {
@@ -592,7 +778,7 @@ type Vless struct {
 
 func (x *Vless) Reset() {
 	*x = Vless{}
-	mi := &file_node_proto_msgTypes[10]
+	mi := &file_node_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -604,7 +790,7 @@ func (x *Vless) String() string {
 func (*Vless) ProtoMessage() {}
 
 func (x *Vless) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[10]
+	mi := &file_node_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -617,7 +803,7 @@ func (x *Vless) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vless.ProtoReflect.Descriptor instead.
 func (*Vless) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{10}
+	return file_node_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Vless) GetId() string {
@@ -643,7 +829,7 @@ type Trojan struct {
 
 func (x *Trojan) Reset() {
 	*x = Trojan{}
-	mi := &file_node_proto_msgTypes[11]
+	mi := &file_node_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -655,7 +841,7 @@ func (x *Trojan) String() string {
 func (*Trojan) ProtoMessage() {}
 
 func (x *Trojan) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[11]
+	mi := &file_node_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -668,7 +854,7 @@ func (x *Trojan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Trojan.ProtoReflect.Descriptor instead.
 func (*Trojan) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{11}
+	return file_node_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Trojan) GetPassword() string {
@@ -688,7 +874,7 @@ type Shadowsocks struct {
 
 func (x *Shadowsocks) Reset() {
 	*x = Shadowsocks{}
-	mi := &file_node_proto_msgTypes[12]
+	mi := &file_node_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -700,7 +886,7 @@ func (x *Shadowsocks) String() string {
 func (*Shadowsocks) ProtoMessage() {}
 
 func (x *Shadowsocks) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[12]
+	mi := &file_node_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -713,7 +899,7 @@ func (x *Shadowsocks) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Shadowsocks.ProtoReflect.Descriptor instead.
 func (*Shadowsocks) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{12}
+	return file_node_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Shadowsocks) GetPassword() string {
@@ -739,7 +925,7 @@ type Hysteria struct {
 
 func (x *Hysteria) Reset() {
 	*x = Hysteria{}
-	mi := &file_node_proto_msgTypes[13]
+	mi := &file_node_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -751,7 +937,7 @@ func (x *Hysteria) String() string {
 func (*Hysteria) ProtoMessage() {}
 
 func (x *Hysteria) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[13]
+	mi := &file_node_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -764,7 +950,7 @@ func (x *Hysteria) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hysteria.ProtoReflect.Descriptor instead.
 func (*Hysteria) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{13}
+	return file_node_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Hysteria) GetAuth() string {
@@ -783,7 +969,7 @@ type Masque struct {
 
 func (x *Masque) Reset() {
 	*x = Masque{}
-	mi := &file_node_proto_msgTypes[14]
+	mi := &file_node_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -795,7 +981,7 @@ func (x *Masque) String() string {
 func (*Masque) ProtoMessage() {}
 
 func (x *Masque) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[14]
+	mi := &file_node_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -808,7 +994,7 @@ func (x *Masque) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Masque.ProtoReflect.Descriptor instead.
 func (*Masque) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{14}
+	return file_node_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Masque) GetPass() string {
@@ -832,7 +1018,7 @@ type Proxy struct {
 
 func (x *Proxy) Reset() {
 	*x = Proxy{}
-	mi := &file_node_proto_msgTypes[15]
+	mi := &file_node_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -844,7 +1030,7 @@ func (x *Proxy) String() string {
 func (*Proxy) ProtoMessage() {}
 
 func (x *Proxy) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[15]
+	mi := &file_node_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -857,7 +1043,7 @@ func (x *Proxy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Proxy.ProtoReflect.Descriptor instead.
 func (*Proxy) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{15}
+	return file_node_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Proxy) GetVmess() *Vmess {
@@ -913,7 +1099,7 @@ type User struct {
 
 func (x *User) Reset() {
 	*x = User{}
-	mi := &file_node_proto_msgTypes[16]
+	mi := &file_node_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -925,7 +1111,7 @@ func (x *User) String() string {
 func (*User) ProtoMessage() {}
 
 func (x *User) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[16]
+	mi := &file_node_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -938,7 +1124,7 @@ func (x *User) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use User.ProtoReflect.Descriptor instead.
 func (*User) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{16}
+	return file_node_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *User) GetEmail() string {
@@ -971,7 +1157,7 @@ type Users struct {
 
 func (x *Users) Reset() {
 	*x = Users{}
-	mi := &file_node_proto_msgTypes[17]
+	mi := &file_node_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -983,7 +1169,7 @@ func (x *Users) String() string {
 func (*Users) ProtoMessage() {}
 
 func (x *Users) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[17]
+	mi := &file_node_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -996,7 +1182,7 @@ func (x *Users) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Users.ProtoReflect.Descriptor instead.
 func (*Users) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{17}
+	return file_node_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Users) GetUsers() []*User {
@@ -1017,7 +1203,7 @@ type UsersChunk struct {
 
 func (x *UsersChunk) Reset() {
 	*x = UsersChunk{}
-	mi := &file_node_proto_msgTypes[18]
+	mi := &file_node_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1029,7 +1215,7 @@ func (x *UsersChunk) String() string {
 func (*UsersChunk) ProtoMessage() {}
 
 func (x *UsersChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[18]
+	mi := &file_node_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1042,7 +1228,7 @@ func (x *UsersChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsersChunk.ProtoReflect.Descriptor instead.
 func (*UsersChunk) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{18}
+	return file_node_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *UsersChunk) GetUsers() []*User {
@@ -1084,9 +1270,18 @@ const file_node_proto_rawDesc = "" +
 	"\tcpu_usage\x18\x04 \x01(\x01R\bcpuUsage\x128\n" +
 	"\x18incoming_bandwidth_speed\x18\x05 \x01(\x04R\x16incomingBandwidthSpeed\x128\n" +
 	"\x18outgoing_bandwidth_speed\x18\x06 \x01(\x04R\x16outgoingBandwidthSpeed\x12\x16\n" +
-	"\x06uptime\x18\a \x01(\x04R\x06uptime\"!\n" +
+	"\x06uptime\x18\a \x01(\x04R\x06uptime\"X\n" +
+	"\x04Stat\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04type\x18\x02 \x01(\tR\x04type\x12\x12\n" +
+	"\x04link\x18\x03 \x01(\tR\x04link\x12\x14\n" +
+	"\x05value\x18\x04 \x01(\x03R\x05value\"3\n" +
+	"\fStatResponse\x12#\n" +
+	"\x05stats\x18\x01 \x03(\v2\r.service.StatR\x05stats\"^\n" +
 	"\vStatRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\">\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05reset\x18\x02 \x01(\bR\x05reset\x12%\n" +
+	"\x04type\x18\x03 \x01(\x0e2\x11.service.StatTypeR\x04type\">\n" +
 	"\x12OnlineStatResponse\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value\"\xa6\x01\n" +
@@ -1139,8 +1334,16 @@ const file_node_proto_rawDesc = "" +
 	"UsersChunk\x12#\n" +
 	"\x05users\x18\x01 \x03(\v2\r.service.UserR\x05users\x12\x14\n" +
 	"\x05index\x18\x02 \x01(\x04R\x05index\x12\x12\n" +
-	"\x04last\x18\x03 \x01(\bR\x04last2\xd8\x03\n" +
-	"\vNodeService\x128\n" +
+	"\x04last\x18\x03 \x01(\bR\x04last*_\n" +
+	"\bStatType\x12\r\n" +
+	"\tOutbounds\x10\x00\x12\f\n" +
+	"\bOutbound\x10\x01\x12\f\n" +
+	"\bInbounds\x10\x02\x12\v\n" +
+	"\aInbound\x10\x03\x12\r\n" +
+	"\tUsersStat\x10\x04\x12\f\n" +
+	"\bUserStat\x10\x052\x91\x04\n" +
+	"\vNodeService\x127\n" +
+	"\bGetStats\x12\x14.service.StatRequest\x1a\x15.service.StatResponse\x128\n" +
 	"\vGetBaseInfo\x12\x0e.service.Empty\x1a\x19.service.BaseInfoResponse\x12>\n" +
 	"\x0eGetSystemStats\x12\x0e.service.Empty\x1a\x1c.service.SystemStatsResponse\x12H\n" +
 	"\x13GetOutboundsLatency\x12\x17.service.LatencyRequest\x1a\x18.service.LatencyResponse\x12G\n" +
@@ -1161,60 +1364,68 @@ func file_node_proto_rawDescGZIP() []byte {
 	return file_node_proto_rawDescData
 }
 
-var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_node_proto_goTypes = []any{
-	(*Empty)(nil),                     // 0: service.Empty
-	(*BaseInfoResponse)(nil),          // 1: service.BaseInfoResponse
-	(*SystemStatsResponse)(nil),       // 2: service.SystemStatsResponse
-	(*StatRequest)(nil),               // 3: service.StatRequest
-	(*OnlineStatResponse)(nil),        // 4: service.OnlineStatResponse
-	(*StatsOnlineIpListResponse)(nil), // 5: service.StatsOnlineIpListResponse
-	(*LatencyRequest)(nil),            // 6: service.LatencyRequest
-	(*Latency)(nil),                   // 7: service.Latency
-	(*LatencyResponse)(nil),           // 8: service.LatencyResponse
-	(*Vmess)(nil),                     // 9: service.Vmess
-	(*Vless)(nil),                     // 10: service.Vless
-	(*Trojan)(nil),                    // 11: service.Trojan
-	(*Shadowsocks)(nil),               // 12: service.Shadowsocks
-	(*Hysteria)(nil),                  // 13: service.Hysteria
-	(*Masque)(nil),                    // 14: service.Masque
-	(*Proxy)(nil),                     // 15: service.Proxy
-	(*User)(nil),                      // 16: service.User
-	(*Users)(nil),                     // 17: service.Users
-	(*UsersChunk)(nil),                // 18: service.UsersChunk
-	nil,                               // 19: service.StatsOnlineIpListResponse.IpsEntry
+	(StatType)(0),                     // 0: service.StatType
+	(*Empty)(nil),                     // 1: service.Empty
+	(*BaseInfoResponse)(nil),          // 2: service.BaseInfoResponse
+	(*SystemStatsResponse)(nil),       // 3: service.SystemStatsResponse
+	(*Stat)(nil),                      // 4: service.Stat
+	(*StatResponse)(nil),              // 5: service.StatResponse
+	(*StatRequest)(nil),               // 6: service.StatRequest
+	(*OnlineStatResponse)(nil),        // 7: service.OnlineStatResponse
+	(*StatsOnlineIpListResponse)(nil), // 8: service.StatsOnlineIpListResponse
+	(*LatencyRequest)(nil),            // 9: service.LatencyRequest
+	(*Latency)(nil),                   // 10: service.Latency
+	(*LatencyResponse)(nil),           // 11: service.LatencyResponse
+	(*Vmess)(nil),                     // 12: service.Vmess
+	(*Vless)(nil),                     // 13: service.Vless
+	(*Trojan)(nil),                    // 14: service.Trojan
+	(*Shadowsocks)(nil),               // 15: service.Shadowsocks
+	(*Hysteria)(nil),                  // 16: service.Hysteria
+	(*Masque)(nil),                    // 17: service.Masque
+	(*Proxy)(nil),                     // 18: service.Proxy
+	(*User)(nil),                      // 19: service.User
+	(*Users)(nil),                     // 20: service.Users
+	(*UsersChunk)(nil),                // 21: service.UsersChunk
+	nil,                               // 22: service.StatsOnlineIpListResponse.IpsEntry
 }
 var file_node_proto_depIdxs = []int32{
-	19, // 0: service.StatsOnlineIpListResponse.ips:type_name -> service.StatsOnlineIpListResponse.IpsEntry
-	7,  // 1: service.LatencyResponse.latencies:type_name -> service.Latency
-	9,  // 2: service.Proxy.vmess:type_name -> service.Vmess
-	10, // 3: service.Proxy.vless:type_name -> service.Vless
-	11, // 4: service.Proxy.trojan:type_name -> service.Trojan
-	12, // 5: service.Proxy.shadowsocks:type_name -> service.Shadowsocks
-	13, // 6: service.Proxy.hysteria:type_name -> service.Hysteria
-	14, // 7: service.Proxy.masque:type_name -> service.Masque
-	15, // 8: service.User.proxies:type_name -> service.Proxy
-	16, // 9: service.Users.users:type_name -> service.User
-	16, // 10: service.UsersChunk.users:type_name -> service.User
-	0,  // 11: service.NodeService.GetBaseInfo:input_type -> service.Empty
-	0,  // 12: service.NodeService.GetSystemStats:input_type -> service.Empty
-	6,  // 13: service.NodeService.GetOutboundsLatency:input_type -> service.LatencyRequest
-	3,  // 14: service.NodeService.GetUserOnlineStats:input_type -> service.StatRequest
-	3,  // 15: service.NodeService.GetUserOnlineIpListStats:input_type -> service.StatRequest
-	17, // 16: service.NodeService.SyncUsers:input_type -> service.Users
-	18, // 17: service.NodeService.SyncUsersChunked:input_type -> service.UsersChunk
-	1,  // 18: service.NodeService.GetBaseInfo:output_type -> service.BaseInfoResponse
-	2,  // 19: service.NodeService.GetSystemStats:output_type -> service.SystemStatsResponse
-	8,  // 20: service.NodeService.GetOutboundsLatency:output_type -> service.LatencyResponse
-	4,  // 21: service.NodeService.GetUserOnlineStats:output_type -> service.OnlineStatResponse
-	5,  // 22: service.NodeService.GetUserOnlineIpListStats:output_type -> service.StatsOnlineIpListResponse
-	0,  // 23: service.NodeService.SyncUsers:output_type -> service.Empty
-	0,  // 24: service.NodeService.SyncUsersChunked:output_type -> service.Empty
-	18, // [18:25] is the sub-list for method output_type
-	11, // [11:18] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	4,  // 0: service.StatResponse.stats:type_name -> service.Stat
+	0,  // 1: service.StatRequest.type:type_name -> service.StatType
+	22, // 2: service.StatsOnlineIpListResponse.ips:type_name -> service.StatsOnlineIpListResponse.IpsEntry
+	10, // 3: service.LatencyResponse.latencies:type_name -> service.Latency
+	12, // 4: service.Proxy.vmess:type_name -> service.Vmess
+	13, // 5: service.Proxy.vless:type_name -> service.Vless
+	14, // 6: service.Proxy.trojan:type_name -> service.Trojan
+	15, // 7: service.Proxy.shadowsocks:type_name -> service.Shadowsocks
+	16, // 8: service.Proxy.hysteria:type_name -> service.Hysteria
+	17, // 9: service.Proxy.masque:type_name -> service.Masque
+	18, // 10: service.User.proxies:type_name -> service.Proxy
+	19, // 11: service.Users.users:type_name -> service.User
+	19, // 12: service.UsersChunk.users:type_name -> service.User
+	6,  // 13: service.NodeService.GetStats:input_type -> service.StatRequest
+	1,  // 14: service.NodeService.GetBaseInfo:input_type -> service.Empty
+	1,  // 15: service.NodeService.GetSystemStats:input_type -> service.Empty
+	9,  // 16: service.NodeService.GetOutboundsLatency:input_type -> service.LatencyRequest
+	6,  // 17: service.NodeService.GetUserOnlineStats:input_type -> service.StatRequest
+	6,  // 18: service.NodeService.GetUserOnlineIpListStats:input_type -> service.StatRequest
+	20, // 19: service.NodeService.SyncUsers:input_type -> service.Users
+	21, // 20: service.NodeService.SyncUsersChunked:input_type -> service.UsersChunk
+	5,  // 21: service.NodeService.GetStats:output_type -> service.StatResponse
+	2,  // 22: service.NodeService.GetBaseInfo:output_type -> service.BaseInfoResponse
+	3,  // 23: service.NodeService.GetSystemStats:output_type -> service.SystemStatsResponse
+	11, // 24: service.NodeService.GetOutboundsLatency:output_type -> service.LatencyResponse
+	7,  // 25: service.NodeService.GetUserOnlineStats:output_type -> service.OnlineStatResponse
+	8,  // 26: service.NodeService.GetUserOnlineIpListStats:output_type -> service.StatsOnlineIpListResponse
+	1,  // 27: service.NodeService.SyncUsers:output_type -> service.Empty
+	1,  // 28: service.NodeService.SyncUsersChunked:output_type -> service.Empty
+	21, // [21:29] is the sub-list for method output_type
+	13, // [13:21] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -1227,13 +1438,14 @@ func file_node_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_proto_rawDesc), len(file_node_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   20,
+			NumEnums:      1,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_node_proto_goTypes,
 		DependencyIndexes: file_node_proto_depIdxs,
+		EnumInfos:         file_node_proto_enumTypes,
 		MessageInfos:      file_node_proto_msgTypes,
 	}.Build()
 	File_node_proto = out.File

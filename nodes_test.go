@@ -25,6 +25,7 @@ const testAPIKey = "12345678-0000-4000-8000-012345678901"
 type testNode struct {
 	pb.UnimplementedNodeServiceServer
 	probes   atomic.Int64
+	traffic  atomic.Int64
 	fail     atomic.Bool
 	pause    atomic.Bool
 	entered  chan struct{}
@@ -230,6 +231,11 @@ func TestNodeDelivery(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("worker shutdown")
 	}
+	verifyUsage(t, ctx, p, fake)
+	if code := p.deliver(ctx, 1, false); code != 200 {
+		t.Fatal(code)
+	}
+	check(false)
 	call("DELETE", "/api/user/example", "", 204)
 	if code := p.deliver(ctx, 1, false); code != 200 {
 		t.Fatal(code)
@@ -237,5 +243,58 @@ func TestNodeDelivery(t *testing.T) {
 	check(false)
 	if p.deliver(ctx, 1, false) != 204 {
 		t.Fatal("pending changes")
+	}
+}
+
+func (s *testNode) GetStats(ctx context.Context, q *pb.StatRequest) (*pb.StatResponse, error) {
+	if q.GetReset_() {
+		return nil, status.Error(codes.InvalidArgument, "destructive read")
+	}
+	name := "1"
+	if q.Type == pb.StatType_Outbounds {
+		name = "direct"
+	} else if q.Type != pb.StatType_UsersStat {
+		return nil, status.Error(codes.InvalidArgument, "type")
+	}
+	return &pb.StatResponse{Stats: []*pb.Stat{{Name: name, Type: "uplink", Value: s.traffic.Load()}, {Name: name, Type: "downlink", Value: 12}}}, checkNodeKey(ctx)
+}
+
+func verifyUsage(t *testing.T, ctx context.Context, p *panel, fake *testNode) {
+	t.Helper()
+	if err := p.enableUsage(); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := p.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE nodes SET usage_coefficient=2")
+	exec("UPDATE users SET data_limit=24")
+	collect := func(n int64) {
+		t.Helper()
+		fake.traffic.Store(n)
+		if err := p.collect(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	collect(100)
+	collect(110)
+	collect(110)
+	exec("UPDATE system SET uplink=9223372036854775807")
+	fake.traffic.Store(2)
+	if p.collect(ctx, 1) == nil {
+		t.Fatal("expected rollback")
+	}
+	exec("UPDATE system SET uplink=10")
+	collect(2)
+	var ok bool
+	err := p.db.QueryRow(`SELECT u.used_traffic=24 AND u.online_at IS NOT NULL AND u.status='limited' AND a.used_traffic=24
+ AND (SELECT sum(used_traffic) FROM node_user_usages)=24 AND (SELECT sum(uplink) FROM node_usages)=12
+ AND (SELECT uplink FROM system)=12 AND (SELECT uplink FROM nodes)=12
+ FROM users u JOIN admins a ON u.admin_id=a.id`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("traffic accounting", err)
 	}
 }

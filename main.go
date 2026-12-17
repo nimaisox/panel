@@ -116,6 +116,7 @@ func main() {
 		dsn = strings.Replace(os.Getenv("SQLALCHEMY_DATABASE_URL"), "postgresql+asyncpg://", "postgresql://", 1)
 	}
 	syncNodes := flag.Bool("sync-nodes", false, "enable gRPC node registration and user delivery with -write")
+	collectUsage := flag.Bool("collect-usage", false, "account gRPC traffic with -write -sync-nodes")
 	write := flag.Bool("write", false, "allow user, group and host edits")
 	initOwner := flag.String("init-owner", "", "create new database with this owner")
 	flag.Parse()
@@ -172,6 +173,11 @@ func main() {
 	if *syncNodes {
 		if e := p.enableSync(); e != nil {
 			log.Fatal(e)
+		}
+	}
+	if *collectUsage {
+		if err := p.enableUsage(); err != nil {
+			log.Fatal(err)
 		}
 	}
 	app := p.routes(handler(root, prefix))
