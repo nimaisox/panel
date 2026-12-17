@@ -166,3 +166,93 @@ VALUES
 		}
 	}
 }
+
+func TestNextPlanActivation(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err := p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+
+	var plainID, templateUserID, oldGroupID, newGroupID, templateID int64
+	if err := p.db.QueryRow(`INSERT INTO users(username,status,used_traffic,data_limit,expire)
+ VALUES ('plain-renewal','expired',400,1000,now()-interval '1 minute') RETURNING id`).Scan(&plainID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO next_plans(user_id,data_limit,expire,add_remaining_traffic)
+ VALUES ($1,2000,3600,true)`, plainID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := p.db.QueryRow(`INSERT INTO groups(name) VALUES ('old-plan-group') RETURNING id`).Scan(&oldGroupID); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.db.QueryRow(`INSERT INTO groups(name) VALUES ('template-plan-group') RETURNING id`).Scan(&newGroupID); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.db.QueryRow(`INSERT INTO user_templates(name,data_limit,expire_duration,status,on_hold_timeout,data_limit_reset_strategy,extra_settings)
+ VALUES ('renewal-template',3000,7200,'on_hold',600,'week','{"method":"aes-128-gcm"}') RETURNING id`).Scan(&templateID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO template_group_association(user_template_id,group_id) VALUES ($1,$2)`, templateID, newGroupID); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.db.QueryRow(`INSERT INTO users(username,status,used_traffic,data_limit,proxy_settings)
+ VALUES ('template-renewal','limited',500,1000,'{"shadowsocks":{"method":"chacha20-ietf-poly1305"}}') RETURNING id`).Scan(&templateUserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO users_groups_association(user_id,groups_id) VALUES ($1,$2)`, templateUserID, oldGroupID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO next_plans(user_id,data_limit,expire,add_remaining_traffic,user_template_id)
+ VALUES ($1,0,NULL,false,$2)`, templateUserID, templateID); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.processNextPlans(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var status string
+	var used, limit int64
+	var expire sql.NullTime
+	if err := p.db.QueryRow(`SELECT status::text,used_traffic,data_limit,expire FROM users WHERE id=$1`, plainID).Scan(&status, &used, &limit, &expire); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" || used != 0 || limit != 2600 || !expire.Valid {
+		t.Fatalf("plain plan: status=%s used=%d limit=%d expire=%v", status, used, limit, expire)
+	}
+
+	var strategy string
+	var onHoldTimeout sql.NullTime
+	var onHoldDuration sql.NullInt64
+	var method string
+	var groupCount int
+	if err := p.db.QueryRow(`SELECT status::text,used_traffic,data_limit,data_limit_reset_strategy::text,
+ on_hold_timeout,on_hold_expire_duration,proxy_settings::jsonb->'shadowsocks'->>'method',
+ (SELECT count(*) FROM users_groups_association WHERE user_id=$1 AND groups_id=$2)
+ FROM users WHERE id=$1`, templateUserID, newGroupID).Scan(&status, &used, &limit, &strategy, &onHoldTimeout, &onHoldDuration, &method, &groupCount); err != nil {
+		t.Fatal(err)
+	}
+	if status != "on_hold" || used != 0 || limit != 3000 || strategy != "week" || !onHoldTimeout.Valid ||
+		!onHoldDuration.Valid || onHoldDuration.Int64 != 7200 || method != "aes-128-gcm" || groupCount != 1 {
+		t.Fatalf("template plan: status=%s used=%d limit=%d strategy=%s timeout=%v duration=%v method=%s groups=%d",
+			status, used, limit, strategy, onHoldTimeout, onHoldDuration, method, groupCount)
+	}
+	var plans int
+	if err := p.db.QueryRow(`SELECT count(*) FROM next_plans WHERE user_id IN ($1,$2)`, plainID, templateUserID).Scan(&plans); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 0 {
+		t.Fatalf("expected activated plans to be consumed, got %d", plans)
+	}
+}
