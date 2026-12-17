@@ -143,6 +143,9 @@ func TestNodeDelivery(t *testing.T) {
 	invalid, _ := json.Marshal(config)
 	call("POST", "/api/node", string(invalid), 502)
 	call("POST", "/api/node", string(raw), 201)
+	if _, err := p.db.ExecContext(t.Context(), "INSERT INTO users(username,status) VALUES('quota-reset-user','active')"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := p.db.ExecContext(t.Context(), "UPDATE nodes SET data_limit=10 WHERE id=1"); err != nil {
 		t.Fatal(err)
 	}
