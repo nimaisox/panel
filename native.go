@@ -61,7 +61,6 @@ func fail(w http.ResponseWriter, code int) {
 	reply(w, code, object{"detail": http.StatusText(code)})
 }
 
-const ownerSQL = ` FROM admins a JOIN admin_roles r ON r.id=a.role_id WHERE r.is_owner AND a.status='active' AND a.username=$1`
 
 func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16384)
@@ -77,16 +76,21 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := r.PostForm.Get("username")
-	var hash string
+	var hash, adminStatus string
 	var id int64
-	err := p.db.QueryRowContext(r.Context(), "SELECT a.id,a.hashed_password"+ownerSQL, username).Scan(&id, &hash)
+	err := p.db.QueryRowContext(r.Context(), `SELECT a.id,a.hashed_password,a.status::text
+		FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE a.username=$1`, username).Scan(&id, &hash, &adminStatus)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		fail(w, 503)
+		fail(w, http.StatusServiceUnavailable)
 		return
 	}
 	password := []byte(r.PostForm.Get("password"))
 	if err != nil || len(password) > 72 || bcrypt.CompareHashAndPassword([]byte(hash), password) != nil {
-		fail(w, 401)
+		fail(w, http.StatusUnauthorized)
+		return
+	}
+	if adminStatus == "disabled" {
+		fail(w, http.StatusForbidden)
 		return
 	}
 	key, err := p.key()
@@ -185,6 +189,7 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	}
 	r.SetPathValue("owner", username)
 	r.SetPathValue("ownerID", strconv.FormatInt(adminID, 10))
+	r.SetPathValue("isOwner", "true")
 	return true
 }
 
@@ -338,15 +343,30 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 			fail(w, 401)
 			return
 		}
-		var hash string
-		var valid bool
-		err = p.db.QueryRowContext(r.Context(), `SELECT a.hashed_password, a.password_reset_at IS NULL OR a.password_reset_at<=to_timestamp($2)`+ownerSQL+" AND a.id=$3", c.Subject, c.IssuedAt.Unix(), c.ID).Scan(&hash, &valid)
+		var hash, adminStatus string
+		var valid, isOwner bool
+		var permissions []byte
+		err = p.db.QueryRowContext(r.Context(), `SELECT a.hashed_password,
+			a.password_reset_at IS NULL OR a.password_reset_at<=to_timestamp($2),
+			a.status::text,role.is_owner,role.permissions::text
+			FROM admins a JOIN admin_roles role ON role.id=a.role_id
+			WHERE a.username=$1 AND a.id=$3`, c.Subject, c.IssuedAt.Unix(), c.ID).
+			Scan(&hash, &valid, &adminStatus, &isOwner, &permissions)
 		if err != nil || !valid || !hmac.Equal([]byte(binding(key, hash)), []byte(c.Binding)) {
-			fail(w, 401)
+			fail(w, http.StatusUnauthorized)
+			return
+		}
+		if adminStatus == "disabled" {
+			fail(w, http.StatusForbidden)
+			return
+		}
+		if !isOwner && !apiKeyAllows(r, permissions) {
+			fail(w, http.StatusForbidden)
 			return
 		}
 		r.SetPathValue("owner", c.Subject)
 		r.SetPathValue("ownerID", strconv.FormatInt(c.ID, 10))
+		r.SetPathValue("isOwner", strconv.FormatBool(isOwner))
 		next(w, r)
 	}
 }
