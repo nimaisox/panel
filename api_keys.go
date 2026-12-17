@@ -64,26 +64,25 @@ func decodeAPIKeyInput(w http.ResponseWriter, r *http.Request) (apiKeyInput, boo
 	return input, true
 }
 
-
 func validateAPIKeyPermissions(raw json.RawMessage) bool {
 	var permissions map[string]json.RawMessage
 	if json.Unmarshal(raw, &permissions) != nil || permissions == nil {
 		return false
 	}
 	allowed := map[string]map[string]bool{
-		"users": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reset_usage": true, "revoke_sub": true, "set_owner": true, "activate_next_plan": true},
-		"admins": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reset_usage": true, "passkeys": true},
-		"nodes": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reconnect": true, "update_core": true, "logs": true, "stats": true},
-		"groups": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
-		"hosts": {"create": true, "read": true, "update": true},
-		"templates": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"users":            {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reset_usage": true, "revoke_sub": true, "set_owner": true, "activate_next_plan": true},
+		"admins":           {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reset_usage": true, "passkeys": true},
+		"nodes":            {"create": true, "read": true, "read_simple": true, "update": true, "delete": true, "reconnect": true, "update_core": true, "logs": true, "stats": true},
+		"groups":           {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"hosts":            {"create": true, "read": true, "update": true},
+		"templates":        {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
 		"client_templates": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
-		"cores": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
-		"settings": {"read": true, "read_general": true, "update": true},
-		"system": {"read": true},
-		"hwids": {"read": true, "delete": true},
-		"admin_roles": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
-		"api_keys": {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"cores":            {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"settings":         {"read": true, "read_general": true, "update": true},
+		"system":           {"read": true},
+		"hwids":            {"read": true, "delete": true},
+		"admin_roles":      {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
+		"api_keys":         {"create": true, "read": true, "read_simple": true, "update": true, "delete": true},
 	}
 	for resource, rawActions := range permissions {
 		if rawActions == nil || string(rawActions) == "null" {
