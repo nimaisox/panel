@@ -316,11 +316,27 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		return true
 	}
 	// Enable own scope only for handlers with SQL-level ownership filters.
-	if scope == 1 && permission.Resource == "users" && r.Method == http.MethodGet {
-		path := r.URL.Path
-		if path == "/api/users" || path == "/api/users/simple" ||
-			(r.PathValue("username") != "" && (r.Pattern == "GET /api/user/{username}" || r.Pattern == "GET /api/user/by-username/{username}")) ||
-			(r.PathValue("uid") != "" && r.Pattern == "GET /api/user/by-id/{uid}") {
+	if scope == 1 && permission.Resource == "users" {
+		pattern := r.Pattern
+		ownRoute := false
+		switch {
+		case r.Method == http.MethodGet && (pattern == "GET /api/users" || pattern == "GET /api/users/simple" ||
+			pattern == "GET /api/user/{username}" || pattern == "GET /api/user/by-username/{username}" ||
+			pattern == "GET /api/user/by-id/{uid}"):
+			ownRoute = true
+		case r.Method == http.MethodPost && pattern == "POST /api/user":
+			ownRoute = true
+		case (r.Method == http.MethodPut || r.Method == http.MethodDelete) &&
+			(pattern == "PUT /api/user/{username}" || pattern == "DELETE /api/user/{username}" ||
+				pattern == "PUT /api/user/{username}/{rest...}"):
+			ownRoute = true
+		case r.Method == http.MethodPost &&
+			(pattern == "POST /api/user/{username}/reset" || pattern == "POST /api/user/{username}/revoke_sub" ||
+				pattern == "POST /api/user/by-username/{username}/reset" || pattern == "POST /api/user/by-username/{username}/revoke_sub" ||
+				pattern == "POST /api/user/by-id/{uid}/reset" || pattern == "POST /api/user/by-id/{uid}/revoke_sub"):
+			ownRoute = true
+		}
+		if ownRoute {
 			r.SetPathValue("ownScope", "true")
 			return true
 		}
