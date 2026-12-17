@@ -156,7 +156,6 @@ func (p *panel) apiKeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/api_keys/bulk/delete", p.protected(p.bulkDeleteAPIKeys))
 }
 
-
 func apiKeyPermissionSubset(requestedRaw, ceilingRaw []byte, owner bool) bool {
 	if !validateAPIKeyPermissions(json.RawMessage(requestedRaw)) {
 		return false
@@ -603,7 +602,6 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, http.StatusOK, json.RawMessage(raw))
 }
-
 
 func (p *panel) apiKeyManagementTargetAllowed(r *http.Request, id int64) bool {
 	if r.PathValue("isOwner") == "true" {
