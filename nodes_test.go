@@ -143,10 +143,31 @@ func TestNodeDelivery(t *testing.T) {
 	invalid, _ := json.Marshal(config)
 	call("POST", "/api/node", string(invalid), 502)
 	call("POST", "/api/node", string(raw), 201)
-	call("GET", "/api/node/1", "", 200)
-	if call("GET", "/api/nodes?status=connected", "", 200)["total"] != float64(1) {
-		t.Fatal("node list")
+	var secondID int64
+	if err := p.db.QueryRowContext(t.Context(), `INSERT INTO nodes(name,address,port,status,created_at,uplink,downlink,server_ca,connection_type,sort_order)
+		VALUES('second-node','127.0.0.1',$1,'connected',now(),0,0,$2,'grpc',1) RETURNING id`,
+		listener.Addr().(*net.TCPAddr).Port, ca).Scan(&secondID); err != nil {
+		t.Fatal(err)
 	}
+	call("PUT", "/api/nodes/order", fmt.Sprintf(`{"ordered_ids":[%d,1]}`, secondID), 204)
+	listed := call("GET", "/api/nodes", "", 200)
+	if listed["total"] != float64(2) {
+		t.Fatalf("unfiltered node list: %#v", listed)
+	}
+	nodeRows := listed["nodes"].([]any)
+	if nodeRows[0].(map[string]any)["name"] != "second-node" {
+		t.Fatalf("node order not persisted: %#v", nodeRows)
+	}
+	if call("GET", "/api/nodes?status=connected", "", 200)["total"] != float64(2) {
+		t.Fatal("node status filter")
+	}
+	if call("GET", "/api/nodes?core_id=1", "", 200)["total"] != float64(2) {
+		t.Fatal("default core filter")
+	}
+	if call("GET", "/api/nodes?enabled=true", "", 200)["total"] != float64(2) {
+		t.Fatal("enabled node filter")
+	}
+	call("GET", "/api/node/1", "", 200)
 	if call("GET", "/api/node/1/realtime_stats", "", 200)["cpu_usage"] != 25.5 {
 		t.Fatal("stats")
 	}
