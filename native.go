@@ -230,6 +230,9 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		resource = "nodes"
 	case strings.HasPrefix(path, "/api/hosts"), strings.HasPrefix(path, "/api/host/"), path == "/api/host":
 		resource = "hosts"
+	case strings.HasPrefix(path, "/api/core/") && strings.HasSuffix(path, "/restart"):
+		// Restarting a core is a node operation, not a core-config CRUD action.
+		resource = "nodes"
 	case strings.HasPrefix(path, "/api/cores"), strings.HasPrefix(path, "/api/core/"), path == "/api/core":
 		resource = "cores"
 	case strings.HasPrefix(path, "/api/user_templates"), strings.HasPrefix(path, "/api/user_template/"):
@@ -261,6 +264,13 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		case http.MethodDelete:
 			action = "delete"
 		}
+	}
+	if resource == "nodes" && (strings.Contains(path, "/usage") ||
+		strings.Contains(path, "stats") || strings.Contains(path, "latency")) {
+		action = "stats"
+	}
+	if resource == "nodes" && strings.HasSuffix(path, "/restart") {
+		action = "update_core"
 	}
 	if strings.Contains(path, "/reset") {
 		action = "reset_usage"
