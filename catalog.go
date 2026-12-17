@@ -43,7 +43,6 @@ func (p *panel) catalog(m *http.ServeMux) {
 	}))
 }
 
-
 type coreWriteRequest struct {
 	Name                *string         `json:"name"`
 	Config              json.RawMessage `json:"config"`
@@ -98,6 +97,18 @@ func (p *panel) coreWrite(w http.ResponseWriter, r *http.Request) {
 		}
 		defer tx.Rollback()
 		var exists bool
+		var coreType string
+		if err = tx.QueryRowContext(r.Context(), "SELECT type::text FROM core_configs WHERE id=$1", id).Scan(&coreType); err == sql.ErrNoRows {
+			fail(w, http.StatusNotFound)
+			return
+		} else if err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		if coreType == "wireguard" {
+			fail(w, http.StatusNotImplemented)
+			return
+		}
 		if err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM core_configs WHERE id=$1)", id).Scan(&exists); err != nil {
 			fail(w, http.StatusServiceUnavailable)
 			return
@@ -124,6 +135,10 @@ func (p *panel) coreWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Type != nil && *input.Type != "xray" && *input.Type != "wireguard" {
 		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
+	if input.Type != nil && *input.Type == "wireguard" {
+		fail(w, http.StatusNotImplemented)
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -159,6 +174,18 @@ func (p *panel) coreWrite(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(idText)
 	if !ok {
 		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
+	var existingType string
+	if err := p.db.QueryRowContext(r.Context(), "SELECT type::text FROM core_configs WHERE id=$1", id).Scan(&existingType); err == sql.ErrNoRows {
+		fail(w, http.StatusNotFound)
+		return
+	} else if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if existingType == "wireguard" {
+		fail(w, http.StatusNotImplemented)
 		return
 	}
 	if r.URL.Query().Get("restart_nodes") == "true" {
@@ -221,7 +248,7 @@ func (p *panel) coreOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type orderSlot struct {
-		id int64
+		id    int64
 		order int
 	}
 	slots := make([]orderSlot, 0, len(input.OrderedIDs))
@@ -283,21 +310,27 @@ func (p *panel) coreBulkDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(r.Context(), "SELECT id,name FROM core_configs WHERE id=ANY($1) ORDER BY id FOR UPDATE", input.IDs)
+	rows, err := tx.QueryContext(r.Context(), "SELECT id,name,type::text FROM core_configs WHERE id=ANY($1) ORDER BY id FOR UPDATE", input.IDs)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable)
 		return
 	}
 	type coreName struct {
-		id int64
+		id   int64
 		name string
+		typeName string
 	}
 	cores := make([]coreName, 0, len(input.IDs))
 	for rows.Next() {
 		var core coreName
-		if err = rows.Scan(&core.id, &core.name); err != nil {
+		if err = rows.Scan(&core.id, &core.name, &core.typeName); err != nil {
 			rows.Close()
 			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		if core.typeName == "wireguard" {
+			rows.Close()
+			fail(w, http.StatusNotImplemented)
 			return
 		}
 		cores = append(cores, core)
@@ -310,6 +343,15 @@ func (p *panel) coreBulkDelete(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 	if len(cores) != len(input.IDs) {
 		fail(w, http.StatusNotFound)
+		return
+	}
+	var assigned bool
+	if err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM nodes WHERE core_config_id=ANY($1))", input.IDs).Scan(&assigned); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if assigned {
+		fail(w, http.StatusNotImplemented)
 		return
 	}
 	if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET core_config_id=NULL WHERE core_config_id=ANY($1)", input.IDs); err == nil {
