@@ -60,7 +60,7 @@ func decodeRoleInput(w http.ResponseWriter, r *http.Request) (roleInput, bool) {
 
 func roleJSONFields(input roleInput, defaults bool) (permissions, limits, features, access, hwid string, ok bool) {
 	p, ok := roleJSON(input.Permissions, `{}`)
-	if !ok {
+	if !ok || (len(input.Permissions) > 0 && !validateAPIKeyPermissions(input.Permissions)) {
 		return
 	}
 	l, ok := roleJSON(input.Limits, `{"max_users":null,"data_limit_min":null,"data_limit_max":null,"expire_min":null,"expire_max":null,"min_hwid_per_user":null,"max_hwid_per_user":null,"on_hold_timeout_min":null,"on_hold_timeout_max":null}`)
@@ -179,7 +179,11 @@ func (p *panel) modifyRole(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity)
 		return
 	}
-	for _, rawField := range []json.RawMessage{input.Permissions, input.Limits, input.Features, input.Access, input.HWID} {
+	if len(input.Permissions) > 0 && !validateAPIKeyPermissions(input.Permissions) {
+		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
+	for _, rawField := range []json.RawMessage{input.Limits, input.Features, input.Access, input.HWID} {
 		if len(rawField) > 0 {
 			if _, ok := roleJSON(rawField, "{}"); !ok {
 				fail(w, http.StatusUnprocessableEntity)
