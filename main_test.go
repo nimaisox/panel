@@ -56,3 +56,19 @@ func TestHealthCommand(t *testing.T) {
 		t.Fatal("redirect accepted")
 	}
 }
+
+func TestDatabaseRejectsNonPostgreSQLSchemes(t *testing.T) {
+	for _, dsn := range []string{
+		"sqlite:///panel.db",
+		"mysql://panel:secret@localhost/panel",
+		"mariadb://panel:secret@localhost/panel",
+		"file:panel.db",
+	} {
+		if db, err := database(dsn, false); err == nil {
+			if db != nil {
+				db.Close()
+			}
+			t.Errorf("database(%q) unexpectedly accepted a non-PostgreSQL DSN", dsn)
+		}
+	}
+}
