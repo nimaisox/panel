@@ -401,7 +401,9 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	request("GET", "/api/api_keys", "", login.Token, http.StatusOK)
 	roleBody := `{"name":"key-manager-role","permissions":{"api_keys":{"create":true,"read":true,"update":true,"delete":true},"users":{"read_simple":true}}}`
 	roleJSON := request("POST", "/api/admin-role", roleBody, login.Token, http.StatusCreated)
-	var role struct { ID int64 `json:"id"` }
+	var role struct {
+		ID int64 `json:"id"`
+	}
 	if err := json.Unmarshal([]byte(roleJSON), &role); err != nil || role.ID <= 0 {
 		t.Fatalf("bad role create response: %s", roleJSON)
 	}
@@ -414,13 +416,15 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	if managerLoginResponse.Code != http.StatusOK {
 		t.Fatalf("manager login got %d: %s", managerLoginResponse.Code, managerLoginResponse.Body.String())
 	}
-	var managerAuth struct { Token string `json:"access_token"` }
+	var managerAuth struct {
+		Token string `json:"access_token"`
+	}
 	if err := json.Unmarshal(managerLoginResponse.Body.Bytes(), &managerAuth); err != nil || managerAuth.Token == "" {
 		t.Fatalf("missing manager token: %s", managerLoginResponse.Body.String())
 	}
 	managerCreated := request("POST", "/api/api_key", `{"name":"manager-key","inherit_permissions":false,"permissions":{"api_keys":{"create":true},"users":{"read_simple":true}}}`, managerAuth.Token, http.StatusCreated)
 	var managerKey struct {
-		ID int64 `json:"id"`
+		ID     int64  `json:"id"`
 		Secret string `json:"api_key"`
 	}
 	if err := json.Unmarshal([]byte(managerCreated), &managerKey); err != nil || managerKey.ID <= 0 || !strings.HasPrefix(managerKey.Secret, "pg_key_") {
