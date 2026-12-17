@@ -316,8 +316,8 @@ func (p *panel) coreBulkDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type coreName struct {
-		id   int64
-		name string
+		id       int64
+		name     string
 		typeName string
 	}
 	cores := make([]coreName, 0, len(input.IDs))
