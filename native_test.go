@@ -506,9 +506,6 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 }
 
-
-
-
 func TestCoreCRUDAndOrdering(t *testing.T) {
 	dsn := testDB(t)
 	if err := initialize(dsn, "coreowner", "sample-pass-1234"); err != nil {
