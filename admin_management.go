@@ -169,7 +169,7 @@ func (p *panel) createAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(*input.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(*input.Password), 12)
 	if err != nil {
 		fail(w, http.StatusInternalServerError)
 		return
@@ -316,7 +316,7 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	var passwordHash any
 	if input.Password != nil {
-		hash, err := bcrypt.GenerateFromPassword([]byte(*input.Password), bcrypt.DefaultCost)
+		hash, err := bcrypt.GenerateFromPassword([]byte(*input.Password), 12)
 		if err != nil { fail(w, http.StatusInternalServerError); return }
 		passwordHash = string(hash)
 	}
@@ -412,9 +412,20 @@ func (p *panel) deleteAdmin(w http.ResponseWriter, r *http.Request) {
 	tx, err := p.db.BeginTx(r.Context(), nil)
 	if err != nil { fail(w, http.StatusServiceUnavailable); return }
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(r.Context(), "DELETE FROM api_keys WHERE admin_id=$1", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
-	if _, err = tx.ExecContext(r.Context(), "DELETE FROM passkey_challenges WHERE admin_id=$1", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
-	if _, err = tx.ExecContext(r.Context(), "DELETE FROM admins WHERE id=$1", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if _, err = tx.ExecContext(r.Context(), "UPDATE users SET admin_id=NULL WHERE admin_id=$1", id); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	for _, table := range []string{"api_keys", "passkey_challenges", "admin_passkeys", "admin_usage_logs", "admin_notification_reminders"} {
+		if _, err = tx.ExecContext(r.Context(), "DELETE FROM "+table+" WHERE admin_id=$1", id); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if _, err = tx.ExecContext(r.Context(), "DELETE FROM admins WHERE id=$1", id); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	if err = tx.Commit(); err != nil { fail(w, http.StatusServiceUnavailable); return }
 	w.WriteHeader(http.StatusNoContent)
 }
