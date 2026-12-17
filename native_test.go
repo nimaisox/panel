@@ -486,7 +486,7 @@ func TestAdminManagementEndpoints(t *testing.T) {
 	if err := json.Unmarshal([]byte(created), &admin); err != nil || admin.ID <= 0 || admin.Username != "manager" || admin.Role.IsOwner {
 		t.Fatalf("unexpected admin create response: %s", created)
 	}
-	request("POST", "/api/admin", `{"username":"owner-copy","password":"example","role_id":1}`, ownerToken, http.StatusForbidden)
+	request("POST", "/api/admin", `{"username":"owner-copy","password":"ExamplePass12!","role_id":1}`, ownerToken, http.StatusForbidden)
 	if _, err := p.db.Exec("UPDATE admins SET used_traffic=50,status='limited' WHERE id=$1", admin.ID); err != nil {
 		t.Fatal(err)
 	}
