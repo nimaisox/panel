@@ -322,6 +322,7 @@ func (p *panel) registerNode(w http.ResponseWriter, r *http.Request) {
 	v.APIport = 62051
 	v.Port = 62050
 	v.Coefficient = 1
+	v.ResetTime = -1
 	if !decode(w, r, &v) || v.Kind != "grpc" || v.Proxy != "" || v.Name == "" || v.Core <= 0 || v.Timeout < 3 || v.Timeout > 60 || v.Internal < 3 || v.Internal > 60 || v.Port < 1 || v.Port > 65535 || v.APIport < 1 || v.APIport > 65535 || v.Coefficient < 0 || v.Keep < 0 || (v.Keep > 0 && v.Keep < 20) || !validAddress(v.Address) || !keyPattern.MatchString(v.Key) || len(v.CA) > 2048 || strings.Contains(v.CA, "PRIVATE KEY") {
 		fail(w, 422)
 		return
