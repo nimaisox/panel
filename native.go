@@ -219,7 +219,7 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		resource = "templates"
 	case strings.HasPrefix(path, "/api/client_templates"), strings.HasPrefix(path, "/api/client_template/"):
 		resource = "client_templates"
-	case strings.HasPrefix(path, "/api/admin-roles"):
+	case strings.HasPrefix(path, "/api/admin-role"):
 		resource = "admin_roles"
 	case strings.HasPrefix(path, "/api/api-keys"), strings.HasPrefix(path, "/api/api_key"):
 		resource = "api_keys"
