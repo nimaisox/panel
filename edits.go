@@ -242,8 +242,12 @@ func (p *panel) modify(action string) http.HandlerFunc {
 					return
 				}
 			}
-			if v.Strategy != nil && *v.Strategy != "no_reset" || v.NextPlan != nil && string(v.NextPlan) != "null" || v.AutoDelete != nil && *v.AutoDelete > 0 {
+			if v.NextPlan != nil && string(v.NextPlan) != "null" || v.AutoDelete != nil && *v.AutoDelete > 0 {
 				fail(w, 501)
+				return
+			}
+			if v.Strategy != nil && *v.Strategy != "no_reset" && *v.Strategy != "day" && *v.Strategy != "week" && *v.Strategy != "month" && *v.Strategy != "year" {
+				fail(w, 422)
 				return
 			}
 			if v.Proxy != nil && !mergeCredentials(tx, id, v.Proxy) {
@@ -302,7 +306,13 @@ func (p *panel) modify(action string) http.HandlerFunc {
 				}
 				return
 			}
-			_, err = tx.Exec(`UPDATE users SET note=coalesce($1,note),status=coalesce($2,status),data_limit=nullif(coalesce($3,data_limit),0),expire=CASE WHEN $4 THEN $5 ELSE expire END WHERE id=$6`, v.Note, v.Status, v.Limit, v.Expire != nil, expiry, id)
+			strategy := "no_reset"
+			if v.Strategy != nil {
+				strategy = *v.Strategy
+			}
+			_, err = tx.Exec(`UPDATE users SET note=coalesce($1,note),status=coalesce($2,status),data_limit=nullif(coalesce($3,data_limit),0),expire=CASE WHEN $4 THEN $5 ELSE expire END,
+				data_limit_reset_strategy=CASE WHEN $7 THEN $8::datalimitresetstrategy ELSE data_limit_reset_strategy END WHERE id=$6`,
+				v.Note, v.Status, v.Limit, v.Expire != nil, expiry, id, v.Strategy != nil, strategy)
 			if err == nil && v.Groups != nil {
 				if _, err = tx.Exec("DELETE FROM users_groups_association WHERE user_id=$1", id); err != nil {
 					fail(w, 503)
