@@ -31,9 +31,13 @@ func (p *panel) offline(w http.ResponseWriter, r *http.Request) *sql.Tx {
 		return nil
 	}
 	var busy bool
-	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM nodes)").Scan(&busy); err != nil || busy {
+	check := "SELECT EXISTS(SELECT 1 FROM nodes)"
+	if p.nodeSync {
+		check = "SELECT EXISTS(SELECT 1 FROM nodes WHERE connection_type<>'grpc' OR coalesce(proxy_url,'')<>'')"
+	}
+	if err = tx.QueryRow(check).Scan(&busy); err != nil || busy {
 		tx.Rollback()
-		reply(w, 409, object{"detail": "Offline edits require a database without nodes"})
+		reply(w, 409, object{"detail": "Node edits require -sync-nodes and direct gRPC connections"})
 		return nil
 	}
 	return tx
@@ -118,6 +122,10 @@ func (p *panel) groupWrite(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if p.enqueue(tx, 0, id) != nil {
+		fail(w, 503)
+		return
+	}
 	var disabled bool
 	var total int
 	var tags []byte
@@ -169,7 +177,7 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			if _, err = tx.Exec("DELETE FROM users_groups_association WHERE user_id=$1", id); err == nil {
 				_, err = tx.Exec("DELETE FROM users WHERE id=$1", id)
 			}
-			if err != nil || tx.Commit() != nil {
+			if err != nil || p.enqueue(tx, id, "") != nil || tx.Commit() != nil {
 				fail(w, 409)
 				return
 			}
@@ -281,7 +289,7 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			return
 		}
 		v, err := p.userObject(tx.QueryRow(userQuery+" WHERE u.id=$1", id), key)
-		if err != nil || tx.Commit() != nil {
+		if err != nil || p.enqueue(tx, id, "") != nil || tx.Commit() != nil {
 			fail(w, 503)
 			return
 		}

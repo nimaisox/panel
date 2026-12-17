@@ -115,7 +115,8 @@ func main() {
 	if dsn == "" {
 		dsn = strings.Replace(os.Getenv("SQLALCHEMY_DATABASE_URL"), "postgresql+asyncpg://", "postgresql://", 1)
 	}
-	write := flag.Bool("write", false, "allow offline user and group edits")
+	syncNodes := flag.Bool("sync-nodes", false, "enable gRPC node registration and user delivery with -write")
+	write := flag.Bool("write", false, "allow user, group and host edits")
 	initOwner := flag.String("init-owner", "", "create new database with this owner")
 	flag.Parse()
 	if dsn == "" {
@@ -168,10 +169,20 @@ func main() {
 		log.Fatal(e)
 	}
 	defer p.db.Close()
+	if *syncNodes {
+		if e := p.enableSync(); e != nil {
+			log.Fatal(e)
+		}
+	}
 	app := p.routes(handler(root, prefix))
 	srv := &http.Server{Addr: *listen, Handler: app, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if p.nodeSync {
+		done := make(chan struct{})
+		go func() { defer close(done); p.runSync(ctx) }()
+		defer func() { stop(); <-done }()
+	}
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)

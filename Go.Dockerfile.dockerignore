@@ -3,6 +3,9 @@
 !go.mod
 !go.sum
 !schema.sql
+!internal/
+!internal/nodepb/
+!internal/nodepb/*.go
 !app/templates/home/index.html
 !dashboard/
 !dashboard/**

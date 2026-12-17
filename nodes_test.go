@@ -1,0 +1,241 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	pb "github.com/nimaisox/panel/internal/nodepb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	grpccreds "google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+const testAPIKey = "12345678-0000-4000-8000-012345678901"
+
+type testNode struct {
+	pb.UnimplementedNodeServiceServer
+	probes   atomic.Int64
+	fail     atomic.Bool
+	pause    atomic.Bool
+	entered  chan struct{}
+	resume   chan struct{}
+	received chan []*pb.User
+}
+
+func checkNodeKey(ctx context.Context) error {
+	key := metadata.ValueFromIncomingContext(ctx, "x-api-key")
+	if len(key) != 1 || key[0] != testAPIKey {
+		return status.Error(codes.Unauthenticated, "bad key")
+	}
+	return nil
+}
+
+func (s *testNode) GetBaseInfo(ctx context.Context, _ *pb.Empty) (*pb.BaseInfoResponse, error) {
+	s.probes.Add(1)
+	return &pb.BaseInfoResponse{Started: true, CoreVersion: "sample", NodeVersion: "test"}, checkNodeKey(ctx)
+}
+func (s *testNode) GetSystemStats(ctx context.Context, _ *pb.Empty) (*pb.SystemStatsResponse, error) {
+	return &pb.SystemStatsResponse{MemTotal: 2048, CpuUsage: 25.5}, checkNodeKey(ctx)
+}
+func (s *testNode) GetUserOnlineStats(ctx context.Context, q *pb.StatRequest) (*pb.OnlineStatResponse, error) {
+	return &pb.OnlineStatResponse{Name: q.Name, Value: 3}, checkNodeKey(ctx)
+}
+func (s *testNode) GetOutboundsLatency(ctx context.Context, q *pb.LatencyRequest) (*pb.LatencyResponse, error) {
+	return &pb.LatencyResponse{Latencies: []*pb.Latency{{Name: q.Name, Alive: true, Delay: 7}}}, checkNodeKey(ctx)
+}
+func (s *testNode) SyncUsers(ctx context.Context, q *pb.Users) (*pb.Empty, error) {
+	if e := checkNodeKey(ctx); e != nil {
+		return nil, e
+	}
+	s.received <- q.Users
+	return &pb.Empty{}, nil
+}
+
+func (s *testNode) SyncUsersChunked(stream grpc.ClientStreamingServer[pb.UsersChunk, pb.Empty]) error {
+	if err := checkNodeKey(stream.Context()); err != nil {
+		return err
+	}
+	v, e := stream.Recv()
+	if e != nil {
+		return e
+	}
+	if !v.Last || v.Index != 0 || len(v.Users) == 0 {
+		return status.Error(codes.InvalidArgument, "bad batch")
+	}
+	if s.fail.Load() {
+		return status.Error(codes.Unavailable, "test interruption")
+	}
+	if s.pause.Load() {
+		close(s.entered)
+		select {
+		case <-s.resume:
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		}
+	}
+	s.received <- v.Users
+	return stream.SendAndClose(&pb.Empty{})
+}
+
+func TestNodeDelivery(t *testing.T) {
+	file := testDB(t)
+	if err := initialize(file, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(file, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err = p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := httptest.NewTLSServer(nil)
+	cert := fixture.TLS.Certificates[0]
+	fixture.Close()
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
+	server := grpc.NewServer(grpc.Creds(grpccreds.NewServerTLSFromCert(&cert)))
+	defer server.Stop()
+	fake := &testNode{received: make(chan []*pb.User, 10), entered: make(chan struct{}), resume: make(chan struct{})}
+	pb.RegisterNodeServiceServer(server, fake)
+	go server.Serve(listener)
+	h := p.routes(handler(nil, "/dashboard/"))
+	token := ""
+	call := func(method, path, body string, want int) object {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		if path == "/api/admin/token" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want || strings.Contains(w.Body.String(), testAPIKey) {
+			t.Fatalf("%s: %d wanted %d or leaked key", path, w.Code, want)
+		}
+		var result object
+		if want != 204 && json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatal("invalid json")
+		}
+		return result
+	}
+	token = call("POST", "/api/admin/token", "username=owner&password=sample-pass-1234", 200)["access_token"].(string)
+	config := object{"name": "test", "address": "127.0.0.1", "port": listener.Addr().(*net.TCPAddr).Port, "api_key": testAPIKey, "core_config_id": 1, "server_ca": ca, "connection_type": "grpc", "keep_alive": 20}
+	raw, _ := json.Marshal(config)
+	call("POST", "/api/node", strings.Replace(string(raw), "grpc", "rest", 1), 422)
+	call("POST", "/api/node", strings.Replace(string(raw), testAPIKey, "22345678-0000-4000-8000-012345678901", 1), 502)
+	config["server_ca"] = "not-a-cert"
+	invalid, _ := json.Marshal(config)
+	call("POST", "/api/node", string(invalid), 502)
+	call("POST", "/api/node", string(raw), 201)
+	call("GET", "/api/node/1", "", 200)
+	if call("GET", "/api/nodes?status=connected", "", 200)["total"] != float64(1) {
+		t.Fatal("node list")
+	}
+	if call("GET", "/api/node/1/realtime_stats", "", 200)["cpu_usage"] != 25.5 {
+		t.Fatal("stats")
+	}
+	call("GET", "/api/nodes/realtime_stats", "", 200)
+	call("GET", "/api/node/1/outbounds_latency?name=test", "", 200)
+	call("POST", "/api/node/1/reconnect", "", 200)
+	call("POST", "/api/group", `{"name":"test","inbound_tags":["Shadowsocks TCP","other"]}`, 201)
+	u := call("POST", "/api/user", `{"username":"example","group_ids":[1]}`, 201)
+	uid := fmt.Sprintf("%.0f", u["id"])
+	if call("GET", "/api/node/1/online_stats/"+uid, "", 200)["1"] != float64(3) {
+		t.Fatal("online stats")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	fake.fail.Store(true)
+	if code := p.deliver(ctx, 1, false); code != 502 {
+		t.Fatal("delivery failure", code)
+	}
+	fake.fail.Store(false)
+	fake.pause.Store(true)
+	done := make(chan int, 1)
+	go func() { done <- p.deliver(ctx, 1, false) }()
+	select {
+	case <-fake.entered:
+	case <-ctx.Done():
+		t.Fatal("no retry")
+	}
+	if p.deliver(ctx, 1, true) != 409 {
+		t.Fatal("overlapping snapshot")
+	}
+	call("PUT", "/api/user/example/disabled", `{"disabled":true}`, 200)
+	fake.pause.Store(false)
+	close(fake.resume)
+	if code := <-done; code != 200 {
+		t.Fatal("delivery", code)
+	}
+	check := func(active bool) {
+		t.Helper()
+		select {
+		case list := <-fake.received:
+			if len(list) != 1 || list[0].Email != uid {
+				t.Fatal("wrong user")
+			}
+			user := list[0]
+			if active {
+				if len(user.Inbounds) != 1 || user.Inbounds[0] != "Shadowsocks TCP" || user.Proxies.GetShadowsocks().GetPassword() == "" || user.Proxies.GetVless() != nil {
+					t.Fatal("wrong scope")
+				}
+			} else if len(user.Inbounds) != 0 {
+				t.Fatal("expected removal")
+			}
+		case <-ctx.Done():
+			t.Fatal("delivery timeout")
+		}
+	}
+	check(true)
+	if code := p.deliver(ctx, 1, false); code != 200 {
+		t.Fatal("lost concurrent edit", code)
+	}
+	check(false)
+	call("PUT", "/api/user/example/disabled", `{"disabled":false}`, 200)
+	call("PUT", "/api/node/1/sync", "", 200)
+	check(true)
+	call("PUT", "/api/group/1", `{"name":"test","is_disabled":true}`, 200)
+	if code := p.deliver(ctx, 1, false); code != 200 {
+		t.Fatal(code)
+	}
+	check(false)
+	before := fake.probes.Load()
+	workerCtx, shutdown := context.WithCancel(ctx)
+	defer shutdown()
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); p.runSync(workerCtx) }()
+	call("PUT", "/api/group/1", `{"name":"test","is_disabled":false}`, 200)
+	check(true)
+	if fake.probes.Load() == before {
+		t.Fatal("missing keep-alive")
+	}
+	shutdown()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("worker shutdown")
+	}
+	call("DELETE", "/api/user/example", "", 204)
+	if code := p.deliver(ctx, 1, false); code != 200 {
+		t.Fatal(code)
+	}
+	check(false)
+	if p.deliver(ctx, 1, false) != 204 {
+		t.Fatal("pending changes")
+	}
+}
