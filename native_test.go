@@ -402,7 +402,7 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 	request("GET", "/api/api_keys", "", "", http.StatusUnauthorized)
 	request("GET", "/api/api_keys", "", login.Token, http.StatusOK)
-	roleBody := `{"name":"key-manager-role","permissions":{"api_keys":{"create":true,"read":true,"update":true,"delete":true},"users":{"read_simple":true}}}`
+	roleBody := `{"name":"key-manager-role","permissions":{"api_keys":{"create":true,"read":true,"update":true,"delete":true},"users":{"create":true,"read":{"scope":1},"read_simple":{"scope":1},"update":{"scope":1},"delete":{"scope":1}}}}`
 	roleJSON := request("POST", "/api/admin-role", roleBody, login.Token, http.StatusCreated)
 	var role struct {
 		ID int64 `json:"id"`
@@ -439,6 +439,26 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", managerAuth.Token, http.StatusNotFound)
 	request("GET", "/api/users/simple", "", managerAuth.Token, http.StatusOK)
+	var groupID int64
+	if err := p.db.QueryRow("INSERT INTO groups(name,is_disabled) VALUES('scope-own-group',false) RETURNING id").Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec("INSERT INTO users(username,admin_id,proxy_settings,status,used_traffic) VALUES('owner-only-user',1,$1,'active',0)", credentials()); err != nil {
+		t.Fatal(err)
+	}
+	managerUser := request("POST", "/api/user", `{"username":"manager-owned-user","group_ids":[`+strconv.FormatInt(groupID,10)+`]}`, managerAuth.Token, http.StatusCreated)
+	if !strings.Contains(managerUser, `"username":"manager-owned-user"`) {
+		t.Fatalf("manager create did not return its user: %s", managerUser)
+	}
+	managerUsers := request("GET", "/api/users", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(managerUsers, `"total":1`) || !strings.Contains(managerUsers, `"manager-owned-user"`) || strings.Contains(managerUsers, `"owner-only-user"`) {
+		t.Fatalf("own-scope user list leaked or omitted rows: %s", managerUsers)
+	}
+	request("GET", "/api/user/owner-only-user", "", managerAuth.Token, http.StatusNotFound)
+	request("PUT", "/api/user/owner-only-user", `{"note":"forbidden"}`, managerAuth.Token, http.StatusNotFound)
+	request("PUT", "/api/user/manager-owned-user", `{"note":"updated by owner"}`, managerAuth.Token, http.StatusOK)
+	request("DELETE", "/api/user/owner-only-user", "", managerAuth.Token, http.StatusNotFound)
+	request("DELETE", "/api/user/manager-owned-user", "", managerAuth.Token, http.StatusNoContent)
 	requestAPIKey("GET", "/api/api_keys", "", managerKey.Secret, http.StatusForbidden)
 	requestAPIKey("POST", "/api/api_key", `{"name":"inherited-from-key","inherit_permissions":true}`, managerKey.Secret, http.StatusForbidden)
 	requestAPIKey("POST", "/api/api_key", `{"name":"escalated-from-key","inherit_permissions":false,"permissions":{"users":{"delete":true}}}`, managerKey.Secret, http.StatusForbidden)
