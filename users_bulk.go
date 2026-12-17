@@ -15,13 +15,13 @@ type bulkUserInput struct {
 }
 
 func (p *panel) bulkUserRoutes(m *http.ServeMux) {
-	m.HandleFunc("POST /api/user/s/bulk/delete", p.protected(p.bulkUsers("delete")))
-	m.HandleFunc("POST /api/user/s/bulk/reset", p.protected(p.bulkUsers("reset")))
-	m.HandleFunc("POST /api/user/s/bulk/disable", p.protected(p.bulkUsers("disable")))
-	m.HandleFunc("POST /api/user/s/bulk/enable", p.protected(p.bulkUsers("enable")))
-	m.HandleFunc("POST /api/user/s/bulk/revoke_sub", p.protected(p.bulkUsers("revoke")))
-	m.HandleFunc("PUT /api/user/s/bulk/set_owner", p.protected(p.bulkUsers("set_owner")))
-	m.HandleFunc("POST /api/user/s/reset", p.protected(p.resetAllUserUsage))
+	for _, base := range []string{"/api/users", "/api/user/s"} {
+		for _, op := range []struct{ path, action string }{{"delete", "delete"}, {"reset", "reset"}, {"disable", "disable"}, {"enable", "enable"}, {"revoke_sub", "revoke"}} {
+			m.HandleFunc("POST "+base+"/bulk/"+op.path, p.protected(p.bulkUsers(op.action)))
+		}
+		m.HandleFunc("PUT "+base+"/bulk/set_owner", p.protected(p.bulkUsers("set_owner")))
+		m.HandleFunc("POST "+base+"/reset", p.protected(p.resetAllUserUsage))
+	}
 }
 
 func (p *panel) bulkUsers(action string) http.HandlerFunc {

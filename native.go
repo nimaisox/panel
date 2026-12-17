@@ -289,6 +289,9 @@ type apiPermission struct {
 // denied to custom API keys rather than implicitly inheriting owner access.
 func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 	path := r.URL.Path
+	if action := templateUserAction(r); action != "" {
+		return apiPermission{Resource: "users", Action: action}, true
+	}
 	if action := hwidAction(r); action != "" {
 		return apiPermission{Resource: "hwids", Action: action}, true
 	}
@@ -474,6 +477,12 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		pattern := r.Pattern
 		ownRoute := false
 		switch {
+		case templateUserAction(r) != "":
+			ownRoute = true
+		case strings.HasPrefix(pattern, "POST /api/users/bulk/") && (permission.Action == "delete" || permission.Action == "reset_usage" || permission.Action == "update" || permission.Action == "revoke_sub"):
+			ownRoute = true
+		case pattern == "PUT /api/users/bulk/set_owner":
+			ownRoute = true
 		case r.Method == http.MethodGet && (pattern == "GET /api/users" || pattern == "GET /api/users/simple" || pattern == "GET /api/users/sub_update/chart" ||
 			pattern == "GET /api/user/{username}" || pattern == "GET /api/user/by-username/{username}" ||
 			pattern == "GET /api/user/by-id/{uid}" || pattern == "GET /api/user/{username}/{rest}" ||
@@ -594,6 +603,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	p.adminManagementRoutes(mux)
 	p.catalog(mux)
 	p.userTemplateRoutes(mux)
+	p.userFromTemplateRoutes(mux)
 	p.groupBulkRoutes(mux)
 	mux.HandleFunc("POST /api/admin/token", p.login)
 	mux.HandleFunc("GET /api/admin", p.protected(p.profile))
