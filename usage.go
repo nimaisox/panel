@@ -235,7 +235,6 @@ const chargeUsers = `WITH delta AS (
  SELECT n.id,c.id FROM nodes n CROSS JOIN changes c WHERE n.connection_type='grpc' ORDER BY n.id,c.id
  ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision`
 
-
 func nodeUsageResetDue(now, last time.Time, strategy string, resetTime int) bool {
 	if resetTime == -1 {
 		days := map[string]int{"day": 1, "week": 7, "month": 30, "year": 365}[strategy]
@@ -281,44 +280,88 @@ func (p *panel) resetScheduledNodeUsage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	type candidate struct { id int64; status, strategy string; resetTime int; last time.Time }
+	type candidate struct {
+		id               int64
+		status, strategy string
+		resetTime        int
+		last             time.Time
+	}
 	var candidates []candidate
 	now := time.Now().UTC()
 	for rows.Next() {
 		var c candidate
 		var created time.Time
-		if err := rows.Scan(&c.id,&c.status,&c.strategy,&c.resetTime,&created,&c.last); err != nil {
+		if err := rows.Scan(&c.id, &c.status, &c.strategy, &c.resetTime, &created, &c.last); err != nil {
 			rows.Close()
 			return err
 		}
-		if c.last.IsZero() { c.last = created }
-		if nodeUsageResetDue(now,c.last,c.strategy,c.resetTime) { candidates = append(candidates,c) }
+		if c.last.IsZero() {
+			c.last = created
+		}
+		if nodeUsageResetDue(now, c.last, c.strategy, c.resetTime) {
+			candidates = append(candidates, c)
+		}
 	}
-	if err := rows.Err(); err != nil { rows.Close(); return err }
-	if err := rows.Close(); err != nil { return err }
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
 	for _, c := range candidates {
-		tx, err := p.db.BeginTx(ctx,nil)
-		if err != nil { return err }
+		tx, err := p.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
 		var locked bool
-		if err = tx.QueryRowContext(ctx,"SELECT pg_try_advisory_xact_lock($1)",-c.id).Scan(&locked); err != nil { tx.Rollback(); return err }
-		if !locked { tx.Rollback(); continue }
-		var status string
-		var up,down int64
-		if err = tx.QueryRowContext(ctx,"SELECT status::text,uplink,downlink FROM nodes WHERE id=$1 FOR UPDATE",c.id).Scan(&status,&up,&down); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", -c.id).Scan(&locked); err != nil {
 			tx.Rollback()
-			if err == sql.ErrNoRows { continue }
+			return err
+		}
+		if !locked {
+			tx.Rollback()
+			continue
+		}
+		var status string
+		var up, down int64
+		if err = tx.QueryRowContext(ctx, "SELECT status::text,uplink,downlink FROM nodes WHERE id=$1 FOR UPDATE", c.id).Scan(&status, &up, &down); err != nil {
+			tx.Rollback()
+			if err == sql.ErrNoRows {
+				continue
+			}
 			return err
 		}
 		var last time.Time
-		err = tx.QueryRowContext(ctx,"SELECT coalesce(max(created_at),(SELECT created_at FROM nodes WHERE id=$1)) FROM node_usage_reset_logs WHERE node_id=$1",c.id).Scan(&last)
-		if err != nil { tx.Rollback(); return err }
-		if !nodeUsageResetDue(time.Now().UTC(),last,c.strategy,c.resetTime) { tx.Rollback(); continue }
-		if _,err=tx.ExecContext(ctx,"INSERT INTO node_usage_reset_logs(created_at,node_id,uplink,downlink) VALUES(now(),$1,$2,$3)",c.id,up,down);err!=nil { tx.Rollback();return err }
-		if status=="limited" {
-			if _,err=tx.ExecContext(ctx,"UPDATE nodes SET uplink=0,downlink=0,status='connected',last_status_change=now() WHERE id=$1",c.id);err!=nil {tx.Rollback();return err}
-			if _,err=tx.ExecContext(ctx,"INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision",c.id);err!=nil {tx.Rollback();return err}
-		} else if _,err=tx.ExecContext(ctx,"UPDATE nodes SET uplink=0,downlink=0 WHERE id=$1",c.id);err!=nil {tx.Rollback();return err}
-		if err=tx.Commit();err!=nil{return err}
+		err = tx.QueryRowContext(ctx, "SELECT coalesce(max(created_at),(SELECT created_at FROM nodes WHERE id=$1)) FROM node_usage_reset_logs WHERE node_id=$1", c.id).Scan(&last)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if !nodeUsageResetDue(time.Now().UTC(), last, c.strategy, c.resetTime) {
+			tx.Rollback()
+			continue
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO node_usage_reset_logs(created_at,node_id,uplink,downlink) VALUES(now(),$1,$2,$3)", c.id, up, down); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if status == "limited" {
+			if _, err = tx.ExecContext(ctx, "UPDATE nodes SET uplink=0,downlink=0,status='connected',last_status_change=now() WHERE id=$1", c.id); err != nil {
+				tx.Rollback()
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision", c.id); err != nil {
+				tx.Rollback()
+				return err
+			}
+		} else if _, err = tx.ExecContext(ctx, "UPDATE nodes SET uplink=0,downlink=0 WHERE id=$1", c.id); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

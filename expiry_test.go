@@ -205,11 +205,11 @@ func TestNodeUsageResetSchedule(t *testing.T) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	last := now.Add(-48 * time.Hour)
 	cases := []struct {
-		name string
-		strategy string
+		name      string
+		strategy  string
 		resetTime int
-		last time.Time
-		want bool
+		last      time.Time
+		want      bool
 	}{
 		{"daily interval due", "day", -1, last, true},
 		{"weekly interval not due", "week", -1, last, false},
