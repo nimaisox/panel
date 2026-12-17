@@ -558,3 +558,30 @@ func TestAdminManagementEndpoints(t *testing.T) {
 	request("DELETE", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10), "", ownerToken, http.StatusNoContent)
 	request("GET", "/api/admins", "", managerToken, http.StatusUnauthorized)
 }
+
+
+func TestAPIKeyPermissionSubset(t *testing.T) {
+	cases := []struct {
+		name      string
+		requested string
+		ceiling   string
+		owner     bool
+		want      bool
+	}{
+		{"scope within grant", `{"users":{"read":{"scope":1}}}`, `{"users":{"read":{"scope":2}}}`, false, true},
+		{"scope exceeds grant", `{"users":{"read":{"scope":2}}}`, `{"users":{"read":{"scope":1}}}`, false, false},
+		{"unrestricted exceeds scoped", `{"users":{"read":true}}`, `{"users":{"read":{"scope":2}}}`, false, false},
+		{"boolean within grant", `{"users":{"read_simple":true}}`, `{"users":{"read_simple":true}}`, false, true},
+		{"missing action", `{"users":{"delete":true}}`, `{"users":{"read":true}}`, false, false},
+		{"owner grant", `{"users":{"delete":true}}`, `{}`, true, true},
+		{"invalid scope", `{"users":{"read":{"scope":3}}}`, `{"users":{"read":{"scope":3}}}`, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := apiKeyPermissionSubset([]byte(tc.requested), []byte(tc.ceiling), tc.owner)
+			if got != tc.want {
+				t.Fatalf("apiKeyPermissionSubset()=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
