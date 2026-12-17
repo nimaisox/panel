@@ -487,6 +487,13 @@ func TestAdminManagementEndpoints(t *testing.T) {
 		t.Fatalf("unexpected admin create response: %s", created)
 	}
 	request("POST", "/api/admin", `{"username":"owner-copy","password":"example","role_id":1}`, ownerToken, http.StatusForbidden)
+	if _, err := p.db.Exec("UPDATE admins SET used_traffic=50,status='limited' WHERE id=$1", admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	reset := request("POST", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10)+"/reset", "", ownerToken, http.StatusOK)
+	if !strings.Contains(reset, `"used_traffic":0`) || !strings.Contains(reset, `"lifetime_used_traffic":50`) || !strings.Contains(reset, `"status":"active"`) {
+		t.Fatalf("unexpected admin reset response: %s", reset)
+	}
 	request("GET", "/api/admins", "", ownerToken, http.StatusOK)
 	request("GET", "/api/admins/simple", "", ownerToken, http.StatusOK)
 	request("PUT", "/api/admin/adminowner", `{"role_id":2}`, ownerToken, http.StatusForbidden)
