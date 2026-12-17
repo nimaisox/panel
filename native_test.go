@@ -495,6 +495,7 @@ func TestAdminManagementEndpoints(t *testing.T) {
 	request("PUT", "/api/admin/manager", `{"note":"self updated"}`, managerToken, http.StatusOK)
 	request("PUT", "/api/admin/adminowner", `{"note":"no access to owner"}`, managerToken, http.StatusForbidden)
 	request("PUT", "/api/admin/manager", `{"status":"disabled"}`, managerToken, http.StatusForbidden)
-	request("DELETE", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10), "", managerToken, http.StatusNoContent)
+	request("DELETE", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10), "", managerToken, http.StatusForbidden)
+	request("DELETE", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10), "", ownerToken, http.StatusNoContent)
 	request("GET", "/api/admins", "", managerToken, http.StatusOK)
 }
