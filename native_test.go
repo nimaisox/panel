@@ -137,6 +137,50 @@ func TestStandalone(t *testing.T) {
 	request("/api/admin", "", 401)
 }
 
+func TestAdminOwnScopeFilters(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "scopeowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO admins(username,role_id,created_at,hashed_password) SELECT 'scopechild',2,CURRENT_TIMESTAMP,hashed_password FROM admins WHERE username='scopeowner'"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	p, err := connectPanel(dsn, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+
+	for _, tc := range []struct {
+		path string
+		h    http.HandlerFunc
+	}{
+		{path: "/api/admins", h: p.listAdmins},
+		{path: "/api/admins/simple", h: p.listAdminsSimple},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		r.SetPathValue("ownScope", "true")
+		r.SetPathValue("ownerID", "2")
+		r.SetPathValue("isOwner", "false")
+		w := httptest.NewRecorder()
+		tc.h(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s got %d: %s", tc.path, w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, "scopechild") || strings.Contains(body, "scopeowner") {
+			t.Fatalf("%s did not enforce admin own scope: %s", tc.path, body)
+		}
+	}
+}
+
 func TestOwnerAPIKeyAuthenticationAndRequestLimit(t *testing.T) {
 	dsn := testDB(t)
 	if err := initialize(dsn, "ownerkey", "sample-pass-1234"); err != nil {

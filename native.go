@@ -166,6 +166,11 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	if !inheritPermissions {
 		permissions = keyPermissions
 	}
+	// Make the authenticated principal available to scope checks before
+	// evaluating the requested route.
+	r.SetPathValue("owner", username)
+	r.SetPathValue("ownerID", strconv.FormatInt(adminID, 10))
+	r.SetPathValue("isOwner", strconv.FormatBool(isOwner))
 	if !apiKeyAllows(r, permissions) {
 		fail(w, 403)
 		return false
@@ -319,6 +324,28 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 	if scope == 2 {
 		return true
 	}
+	// Admin own scope is limited to listing the current admin and self-targeted
+	// updates/resets. Other admin records are never treated as owned resources.
+	if scope == 1 && permission.Resource == "admins" {
+		pattern := r.Pattern
+		switch {
+		case r.Method == http.MethodGet && (pattern == "GET /api/admins" || pattern == "GET /api/admins/simple"):
+			r.SetPathValue("ownScope", "true")
+			return true
+		case r.Method == http.MethodPut && (pattern == "PUT /api/admin/{username}" ||
+			pattern == "PUT /api/admin/by-username/{username}" || pattern == "PUT /api/admin/by-id/{id}"):
+			if (r.PathValue("username") != "" && r.PathValue("username") == r.PathValue("owner")) ||
+				(r.PathValue("id") != "" && r.PathValue("id") == r.PathValue("ownerID")) {
+				return true
+			}
+		case r.Method == http.MethodPost && (pattern == "POST /api/admin/{username}/reset" ||
+			pattern == "POST /api/admin/by-username/{username}/reset" || pattern == "POST /api/admin/by-id/{id}/reset"):
+			if (r.PathValue("username") != "" && r.PathValue("username") == r.PathValue("owner")) ||
+				(r.PathValue("id") != "" && r.PathValue("id") == r.PathValue("ownerID")) {
+				return true
+			}
+		}
+	}
 	// Enable own scope only for handlers with SQL-level ownership filters.
 	if scope == 1 && permission.Resource == "users" {
 		pattern := r.Pattern
@@ -399,6 +426,9 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 			fail(w, http.StatusForbidden)
 			return
 		}
+		r.SetPathValue("owner", c.Subject)
+		r.SetPathValue("ownerID", strconv.FormatInt(c.ID, 10))
+		r.SetPathValue("isOwner", strconv.FormatBool(isOwner))
 		if !isOwner && !apiKeyAllows(r, permissions) {
 			fail(w, http.StatusForbidden)
 			return

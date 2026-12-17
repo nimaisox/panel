@@ -559,6 +559,10 @@ func (p *panel) listAdmins(w http.ResponseWriter, r *http.Request) {
 	}
 	conditions := []string{"TRUE"}
 	args := []any{}
+	if r.PathValue("ownScope") == "true" {
+		conditions = append(conditions, "a.id=$"+strconv.Itoa(len(args)+1))
+		args = append(args, mustAdminID(r))
+	}
 	if value := r.URL.Query().Get("username"); value != "" {
 		conditions = append(conditions, "a.username=$"+strconv.Itoa(len(args)+1))
 		args = append(args, value)
@@ -664,6 +668,10 @@ func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
 	}
 	conditions := []string{"TRUE"}
 	args := []any{}
+	if r.PathValue("ownScope") == "true" {
+		conditions = append(conditions, "a.id=$"+strconv.Itoa(len(args)+1))
+		args = append(args, mustAdminID(r))
+	}
 	if search := r.URL.Query().Get("search"); search != "" {
 		conditions = append(conditions, "a.username ILIKE $"+strconv.Itoa(len(args)+1))
 		args = append(args, "%"+strings.ReplaceAll(strings.ReplaceAll(search, "\\", "\\\\"), "%", "\\%")+"%")
