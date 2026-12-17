@@ -425,7 +425,7 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	if err := json.Unmarshal(managerLoginResponse.Body.Bytes(), &managerAuth); err != nil || managerAuth.Token == "" {
 		t.Fatalf("missing manager token: %s", managerLoginResponse.Body.String())
 	}
-	managerCreated := request("POST", "/api/api_key", `{"name":"manager-key","inherit_permissions":false,"permissions":{"api_keys":{"create":true},"users":{"read_simple":true}}}`, managerAuth.Token, http.StatusCreated)
+	managerCreated := request("POST", "/api/api_key", `{"name":"manager-key","inherit_permissions":false,"permissions":{"api_keys":{"create":true},"users":{"read_simple":{"scope":1}}}}`, managerAuth.Token, http.StatusCreated)
 	var managerKey struct {
 		ID     int64  `json:"id"`
 		Secret string `json:"api_key"`
@@ -459,6 +459,7 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	request("PUT", "/api/user/manager-owned-user", `{"note":"updated by owner"}`, managerAuth.Token, http.StatusOK)
 	request("DELETE", "/api/user/owner-only-user", "", managerAuth.Token, http.StatusNotFound)
 	request("DELETE", "/api/user/manager-owned-user", "", managerAuth.Token, http.StatusNoContent)
+	requestAPIKey("GET", "/api/users/simple", "", managerKey.Secret, http.StatusOK)
 	requestAPIKey("GET", "/api/api_keys", "", managerKey.Secret, http.StatusForbidden)
 	requestAPIKey("POST", "/api/api_key", `{"name":"inherited-from-key","inherit_permissions":true}`, managerKey.Secret, http.StatusForbidden)
 	requestAPIKey("POST", "/api/api_key", `{"name":"escalated-from-key","inherit_permissions":false,"permissions":{"users":{"delete":true}}}`, managerKey.Secret, http.StatusForbidden)
