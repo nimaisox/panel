@@ -218,6 +218,8 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
 		{"denied own scope until row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, false},
 		{"allowed all scope", "/api/users", "GET", `{"users":{"read":{"scope":2}}}`, true},
+		{"invalid scope denied", "/api/users", "GET", `{"users":{"read":{"scope":3}}}`, false},
+		{"unknown scope field denied", "/api/users", "GET", `{"users":{"read":{"scope":2,"extra":true}}}`, false},
 		{"unknown route denied", "/api/not-migrated", "GET", `{"users":{"read":true}}`, false},
 		{"identity endpoint", "/api/admin", "GET", `{}`, true},
 	}
