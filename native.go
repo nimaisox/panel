@@ -215,7 +215,6 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	return true
 }
 
-
 func permissionScope(raw json.RawMessage) (int, bool) {
 	var scoped map[string]json.RawMessage
 	if json.Unmarshal(raw, &scoped) != nil || len(scoped) != 1 {
