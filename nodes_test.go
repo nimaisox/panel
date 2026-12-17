@@ -374,3 +374,34 @@ func TestExpiry(t *testing.T) {
 		t.Fatal("expiry", err)
 	}
 }
+
+func TestOnHoldActivation(t *testing.T) {
+	file := testDB(t)
+	if err := initialize(file, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(file, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err = p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.db.Exec(`INSERT INTO users(username,status,used_traffic,proxy_settings,on_hold_expire_duration,online_at)
+ VALUES('online','on_hold',0,'{}',3600,now()),('waiting','on_hold',0,'{}',3600,NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = p.activateUsers(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ok bool
+	err = p.db.QueryRow(`SELECT count(*) FILTER(WHERE username='online' AND status='active' AND expire>now()+interval '59 minutes' AND on_hold_expire_duration IS NULL)=1
+ AND count(*) FILTER(WHERE username='waiting' AND status='on_hold' AND expire IS NULL)=1 FROM users`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("activation", err)
+	}
+}
