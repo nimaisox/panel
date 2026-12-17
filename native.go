@@ -390,7 +390,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/groups", p.protected(p.groups))
 	mux.HandleFunc("GET /api/group/{id}", p.protected(p.groups))
 	mux.HandleFunc("GET /api/inbounds", p.protected(p.inbounds))
-	for table, col := range map[string]string{"users": "username", "admins": "username", "groups": "name", "nodes": "name"} {
+	for table, col := range map[string]string{"users": "username", "groups": "name", "nodes": "name"} {
 		mux.HandleFunc("GET /api/"+table+"/simple", p.protected(p.simple(table, col)))
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 501) })
