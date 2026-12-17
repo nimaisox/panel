@@ -457,9 +457,9 @@ func TestAdminManagementEndpoints(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	login := func(username string) string {
+	login := func(username, password string) string {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username="+username+"&password=example"))
+		r := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username="+username+"&password="+password))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -474,8 +474,8 @@ func TestAdminManagementEndpoints(t *testing.T) {
 		}
 		return payload.Token
 	}
-	ownerToken := login("adminowner")
-	created := request("POST", "/api/admin", `{"username":"manager","password":"example","role_id":2,"note":"created by test"}`, ownerToken, http.StatusCreated)
+	ownerToken := login("adminowner", "example")
+	created := request("POST", "/api/admin", `{"username":"manager","password":"example1","role_id":2,"note":"created by test"}`, ownerToken, http.StatusCreated)
 	var admin struct {
 		ID       int64  `json:"id"`
 		Username string `json:"username"`
@@ -497,7 +497,7 @@ func TestAdminManagementEndpoints(t *testing.T) {
 	request("GET", "/api/admins", "", ownerToken, http.StatusOK)
 	request("GET", "/api/admins/simple", "", ownerToken, http.StatusOK)
 	request("PUT", "/api/admin/adminowner", `{"role_id":2}`, ownerToken, http.StatusForbidden)
-	managerToken := login("manager")
+	managerToken := login("manager", "example1")
 	request("GET", "/api/admins", "", managerToken, http.StatusOK)
 	request("PUT", "/api/admin/manager", `{"note":"self updated"}`, managerToken, http.StatusOK)
 	request("PUT", "/api/admin/adminowner", `{"note":"no access to owner"}`, managerToken, http.StatusForbidden)
