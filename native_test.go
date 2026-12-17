@@ -475,7 +475,7 @@ func TestAdminManagementEndpoints(t *testing.T) {
 		return payload.Token
 	}
 	ownerToken := login("adminowner", "example")
-	created := request("POST", "/api/admin", `{"username":"manager","password":"example1","role_id":2,"note":"created by test"}`, ownerToken, http.StatusCreated)
+	created := request("POST", "/api/admin", `{"username":"manager","password":"ExamplePass12!","role_id":2,"note":"created by test"}`, ownerToken, http.StatusCreated)
 	var admin struct {
 		ID       int64  `json:"id"`
 		Username string `json:"username"`
@@ -497,7 +497,7 @@ func TestAdminManagementEndpoints(t *testing.T) {
 	request("GET", "/api/admins", "", ownerToken, http.StatusOK)
 	request("GET", "/api/admins/simple", "", ownerToken, http.StatusOK)
 	request("PUT", "/api/admin/adminowner", `{"role_id":2}`, ownerToken, http.StatusForbidden)
-	managerToken := login("manager", "example1")
+	managerToken := login("manager", "ExamplePass12!")
 	request("GET", "/api/admins", "", managerToken, http.StatusOK)
 	request("PUT", "/api/admin/manager", `{"note":"self updated"}`, managerToken, http.StatusOK)
 	request("PUT", "/api/admin/adminowner", `{"note":"no access to owner"}`, managerToken, http.StatusForbidden)
