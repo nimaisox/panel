@@ -94,39 +94,77 @@ func (p *panel) apiKeyRoutes(m *http.ServeMux) {
 const apiKeyResponseSQL = `(to_jsonb(k)-'key_hash') || jsonb_build_object('is_expired',k.expire_date IS NOT NULL AND k.expire_date<=CURRENT_TIMESTAMP)`
 
 func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
-	if !p.write { fail(w, http.StatusServiceUnavailable); return }
-	if r.PathValue("apiKeyID") != "" { fail(w, http.StatusForbidden); return }
+	if !p.write {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if r.PathValue("apiKeyID") != "" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	input, ok := decodeAPIKeyInput(w, r)
-	if !ok { return }
-	if input.Name == nil { fail(w, http.StatusUnprocessableEntity); return }
+	if !ok {
+		return
+	}
+	if input.Name == nil {
+		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
 	adminID, err := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
-	if err != nil || adminID <= 0 { fail(w, http.StatusForbidden); return }
-	if input.AdminID != nil { adminID = *input.AdminID }
+	if err != nil || adminID <= 0 {
+		fail(w, http.StatusForbidden)
+		return
+	}
+	if input.AdminID != nil {
+		adminID = *input.AdminID
+	}
 	var exists bool
 	if err := p.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM admins WHERE id=$1)", adminID).Scan(&exists); err != nil {
 		fail(w, http.StatusServiceUnavailable); return
 	}
-	if !exists { fail(w, http.StatusNotFound); return }
+	if !exists {
+		fail(w, http.StatusNotFound)
+		return
+	}
 	raw, hash, ok := newAPIKey()
-	if !ok { fail(w, http.StatusInternalServerError); return }
+	if !ok {
+		fail(w, http.StatusInternalServerError)
+		return
+	}
 	inherit := true
-	if input.Inherit != nil { inherit = *input.Inherit }
+	if input.Inherit != nil {
+		inherit = *input.Inherit
+	}
 	permissions := "{}"
-	if !inherit && len(input.Permissions) > 0 { permissions = string(input.Permissions) }
+	if !inherit && len(input.Permissions) > 0 {
+		permissions = string(input.Permissions)
+	}
 	note := any(nil)
-	if input.Note != nil { note = *input.Note }
+	if input.Note != nil {
+		note = *input.Note
+	}
 	expire := any(nil)
-	if input.ExpireDate != nil { expire = *input.ExpireDate }
+	if input.ExpireDate != nil {
+		expire = *input.ExpireDate
+	}
 	maxRequests := any(nil)
-	if input.MaxRequests != nil { maxRequests = *input.MaxRequests }
+	if input.MaxRequests != nil {
+		maxRequests = *input.MaxRequests
+	}
 	deleteOnLimit := false
-	if input.DeleteOnLimit != nil { deleteOnLimit = *input.DeleteOnLimit }
+	if input.DeleteOnLimit != nil {
+		deleteOnLimit = *input.DeleteOnLimit
+	}
 	var id int64
 	err = p.db.QueryRowContext(r.Context(), `INSERT INTO api_keys(admin_id,name,note,key_hash,api_key_trimmed,permissions,inherit_permissions,expire_date,max_requests,delete_on_limit,status,request_count,created_at)
 		VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,'active',0,CURRENT_TIMESTAMP) RETURNING id`,
 		adminID, *input.Name, note, hash, "pg_key_"+raw[7:10]+"***"+raw[len(raw)-3:], permissions, inherit, expire, maxRequests, deleteOnLimit).Scan(&id)
 	if err != nil {
-		if strings.Contains(err.Error(), "unique") { fail(w, http.StatusConflict) } else { fail(w, http.StatusServiceUnavailable) }
+		if strings.Contains(err.Error(), "unique") {
+			fail(w, http.StatusConflict)
+		} else {
+			fail(w, http.StatusServiceUnavailable)
+		}
 		return
 	}
 	var result []byte
@@ -134,7 +172,10 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable); return
 	}
 	var payload map[string]json.RawMessage
-	if json.Unmarshal(result, &payload) != nil { fail(w, http.StatusServiceUnavailable); return }
+	if json.Unmarshal(result, &payload) != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	secret, _ := json.Marshal(raw)
 	payload["api_key"] = secret
 	reply(w, http.StatusCreated, payload)
@@ -158,16 +199,25 @@ func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 		conditions=append(conditions,"name=$"+strconv.Itoa(len(args)+1)); args=append(args,value)
 	}
 	if value := r.URL.Query().Get("status"); value != "" {
-		if value != "active" && value != "disabled" { fail(w,422); return }
+		if value != "active" && value != "disabled" {
+			fail(w,422)
+			return
+		}
 		if value == "active" { conditions=append(conditions,"status='active' AND (expire_date IS NULL OR expire_date>CURRENT_TIMESTAMP)") } else { conditions=append(conditions,"status='disabled'")
 		}
 	}
 	where := strings.Join(conditions," AND ")
 	var total int
-	if err:=p.db.QueryRowContext(r.Context(),"SELECT count(*) FROM api_keys WHERE "+where,args...).Scan(&total);err!=nil { fail(w,503); return }
+	if err:=p.db.QueryRowContext(r.Context(),"SELECT count(*) FROM api_keys WHERE "+where,args...).Scan(&total);err!=nil {
+		fail(w,503)
+		return
+	}
 	args=append(args,limit,offset)
 	rows,err:=p.db.QueryContext(r.Context(),"SELECT "+apiKeyResponseSQL+" FROM api_keys k WHERE "+where+" ORDER BY k.created_at DESC LIMIT $"+strconv.Itoa(len(args)-1)+" OFFSET $"+strconv.Itoa(len(args)),args...)
-	if err!=nil { fail(w,503); return }
+	if err!=nil {
+		fail(w,503)
+		return
+	}
 	defer rows.Close()
 	keys:=[]json.RawMessage{}
 	for rows.Next(){var raw []byte;if rows.Scan(&raw)!=nil {fail(w,503);return};keys=append(keys,raw)}
