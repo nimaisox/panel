@@ -431,7 +431,8 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 	if scope == 1 && permission.Resource == "admins" {
 		pattern := r.Pattern
 		switch {
-		case r.Method == http.MethodGet && (pattern == "GET /api/admins" || pattern == "GET /api/admins/simple"):
+		case r.Method == http.MethodGet && (pattern == "GET /api/admins" || pattern == "GET /api/admins/simple" ||
+			pattern == "GET /api/admin/{username}/usage"):
 			r.SetPathValue("ownScope", "true")
 			return true
 		case r.Method == http.MethodPut && (pattern == "PUT /api/admin/{username}" ||
@@ -455,7 +456,8 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		switch {
 		case r.Method == http.MethodGet && (pattern == "GET /api/users" || pattern == "GET /api/users/simple" ||
 			pattern == "GET /api/user/{username}" || pattern == "GET /api/user/by-username/{username}" ||
-			pattern == "GET /api/user/by-id/{uid}"):
+			pattern == "GET /api/user/by-id/{uid}" || pattern == "GET /api/user/{username}/{rest}" ||
+			pattern == "GET /api/user/by-username/{username}/usage" || pattern == "GET /api/user/by-id/{id}/usage"):
 			ownRoute = true
 		case r.Method == http.MethodPost && pattern == "POST /api/user":
 			ownRoute = true
