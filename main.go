@@ -198,6 +198,8 @@ func main() {
 	if p.write {
 		workers.Go(func() { p.runExpiry(ctx) })
 		workers.Go(func() { p.runAutoDelete(ctx) })
+		workers.Go(func() { p.runRetention(ctx) })
+		workers.Go(func() { p.runSubscriptionCleanup(ctx) })
 	}
 	if p.nodeSync {
 		workers.Go(func() { p.runSync(ctx) })

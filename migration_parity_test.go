@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNextPlanAPI(t *testing.T) {
@@ -114,5 +115,47 @@ func TestAutoDeleteRetention(t *testing.T) {
 	}
 	if err := p.db.QueryRow("SELECT count(*) FROM users WHERE username IN ('fallback','limited')").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("eligible users retained: %d: %v", count, err)
+	}
+}
+
+func TestHistoryCleanupAndRollup(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	if _, err := p.db.Exec(`UPDATE settings SET cleanup='{"usage_history_retention_days":5,"usage_rollup_hourly_after_days":1,"usage_rollup_daily_after_days":2}',subscription=jsonb_set(subscription::jsonb,'{clients_limit}','2')::json`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO node_usages(created_at,uplink,downlink)
+ VALUES ($1,100,100),($2,2,3),($3,5,7),($4,11,13),($5,17,19)`,
+		now.AddDate(0, 0, -6), now.AddDate(0, 0, -3), now.AddDate(0, 0, -3).Add(time.Minute), now.AddDate(0, 0, -3).Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.cleanupRetention(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	var count, up, down int64
+	if err := p.db.QueryRow("SELECT count(*),sum(uplink),sum(downlink) FROM node_usages").Scan(&count, &up, &down); err != nil || count != 2 || up != 35 || down != 42 {
+		t.Fatalf("unexpected rollup count=%d totals=%d/%d: %v", count, up, down, err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO users(username,status,used_traffic) VALUES('subscriber','active',0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO user_subscription_updates(user_id,created_at,user_agent)
+ SELECT id,now()-make_interval(mins=>n),n::text FROM users CROSS JOIN generate_series(1,4) n WHERE username='subscriber'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.cleanupSubscriptionUpdates(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var latest string
+	if err := p.db.QueryRow("SELECT string_agg(user_agent,',' ORDER BY created_at DESC) FROM user_subscription_updates").Scan(&latest); err != nil || latest != "1,2" {
+		t.Fatalf("unexpected subscription history: %s: %v", latest, err)
 	}
 }
