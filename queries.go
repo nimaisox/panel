@@ -131,6 +131,9 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 		args = append(args, search)
 	}
 	order := []string{}
+	if table == "core_configs" && !strings.HasSuffix(r.URL.Path, "/simple") {
+		order = append(order, "sort_order")
+	}
 	for _, s := range q["sort"] {
 		field := strings.TrimPrefix(s, "-")
 		if field != "id" && field != col {
