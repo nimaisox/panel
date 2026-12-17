@@ -101,6 +101,13 @@ func validateAPIKeyPermissions(raw json.RawMessage) bool {
 			if !actions[action] {
 				return false
 			}
+			if resource == "api_keys" && action == "create" {
+				var boolean bool
+				if json.Unmarshal(value, &boolean) != nil {
+					return false
+				}
+				continue
+			}
 			if string(value) == "null" {
 				continue
 			}
