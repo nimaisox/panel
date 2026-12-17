@@ -138,8 +138,8 @@ func nodeUsers(tx *sql.Tx, id int64, ids []int64) ([]*pb.User, error) {
  AND (u.expire IS NULL OR u.expire>now()) AND (coalesce(u.data_limit,0)=0 OR u.used_traffic<u.data_limit)
  AND (a.id IS NULL OR a.status='active' OR (a.status='limited' AND NOT r.disconnect_users_when_limited)
  OR (a.status='disabled' AND NOT r.disconnect_users_when_disabled))
- AND (SELECT status FROM nodes WHERE id=$1) <> 'limited'
- GROUP BY u.id ORDER BY u.id`, ids)
+ AND (SELECT status FROM nodes WHERE id=$2) <> 'limited'
+ GROUP BY u.id ORDER BY u.id`, ids, id)
 	if err != nil {
 		return nil, err
 	}
