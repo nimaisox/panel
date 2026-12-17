@@ -278,6 +278,17 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 		{"allowed simple read", "/api/users/simple", "GET", `{"users":{"read_simple":true}}`, true},
 		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
 		{"allowed own scope with row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, true},
+		{"admin own scope list", "/api/admins", "GET", `{"admins":{"read":{"scope":1}}}`, true},
+		{"admin own scope simple list", "/api/admins/simple", "GET", `{"admins":{"read_simple":{"scope":1}}}`, true},
+		{"admin own scope self update by username", "/api/admin/alice", "PUT", `{"admins":{"update":{"scope":1}}}`, true},
+		{"admin own scope self update by id", "/api/admin/by-id/42", "PUT", `{"admins":{"update":{"scope":1}}}`, true},
+		{"admin own scope other update denied", "/api/admin/bob", "PUT", `{"admins":{"update":{"scope":1}}}`, false},
+		{"admin own scope self reset", "/api/admin/by-id/42/reset", "POST", `{"admins":{"reset_usage":{"scope":1}}}`, true},
+		{"admin own scope other reset denied", "/api/admin/by-id/43/reset", "POST", `{"admins":{"reset_usage":{"scope":1}}}`, false},
+		{"admin own scope delete denied", "/api/admin/by-id/42", "DELETE", `{"admins":{"delete":{"scope":1}}}`, false},
+		{"group own scope unsupported", "/api/groups", "GET", `{"groups":{"read":{"scope":1}}}`, false},
+		{"node own scope unsupported", "/api/nodes", "GET", `{"nodes":{"read":{"scope":1}}}`, false},
+		{"host own scope unsupported", "/api/hosts", "GET", `{"hosts":{"read":{"scope":1}}}`, false},
 		{"own scope by-id detail", "/api/user/by-id/42", "GET", `{"users":{"read":{"scope":1}}}`, true},
 		{"own scope by-username update", "/api/user/by-username/alice", "PUT", `{"users":{"update":{"scope":1}}}`, true},
 		{"own scope by-id delete", "/api/user/by-id/42", "DELETE", `{"users":{"delete":{"scope":1}}}`, true},
@@ -296,6 +307,17 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
 			patterns := map[string]string{
 				"allowed own scope with row filtering": "GET /api/users",
+				"admin own scope list": "GET /api/admins",
+				"admin own scope simple list": "GET /api/admins/simple",
+				"admin own scope self update by username": "PUT /api/admin/{username}",
+				"admin own scope self update by id": "PUT /api/admin/by-id/{id}",
+				"admin own scope other update denied": "PUT /api/admin/{username}",
+				"admin own scope self reset": "POST /api/admin/by-id/{id}/reset",
+				"admin own scope other reset denied": "POST /api/admin/by-id/{id}/reset",
+				"admin own scope delete denied": "DELETE /api/admin/by-id/{id}",
+				"group own scope unsupported": "GET /api/groups",
+				"node own scope unsupported": "GET /api/nodes",
+				"host own scope unsupported": "GET /api/hosts",
 				"own scope by-id detail": "GET /api/user/by-id/{uid}",
 				"own scope by-username update": "PUT /api/user/by-username/{username}",
 				"own scope by-id delete": "DELETE /api/user/by-id/{uid}",
@@ -303,7 +325,23 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 				"own scope by-id revoke": "POST /api/user/by-id/{uid}/revoke_sub",
 				"own scope disabled by-id": "PUT /api/user/by-id/{uid}/disabled",
 			}
+			r.SetPathValue("owner", "alice")
+			r.SetPathValue("ownerID", "42")
 			r.Pattern = patterns[tc.name]
+			if strings.Contains(tc.path, "/by-id/") {
+				parts := strings.Split(tc.path, "/")
+				id := parts[len(parts)-1]
+				if id == "reset" {
+					id = parts[len(parts)-2]
+				}
+				r.SetPathValue("id", id)
+			}
+			if strings.HasPrefix(tc.path, "/api/admin/") && !strings.Contains(tc.path, "/by-id/") {
+				parts := strings.Split(tc.path, "/")
+				if len(parts) > 3 {
+					r.SetPathValue("username", parts[3])
+				}
+			}
 			if got := apiKeyAllows(r, []byte(tc.permissions)); got != tc.want {
 				t.Fatalf("apiKeyAllows()=%v want %v", got, tc.want)
 			}
