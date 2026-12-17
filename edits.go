@@ -297,7 +297,7 @@ func (p *panel) modify(action string) http.HandlerFunc {
 				}
 				roleHWID = value
 			}
-			code, limitErr := enforceUserRoleLimits(tx, adminID, action == "create", v.Limit, roleExpire, roleHWID, v.Groups, v.Groups != nil, v.Strategy, v.NextPlan)
+			code, limitErr := enforceUserRoleLimits(tx, adminID, action == "create", id, v.Limit, roleExpire, roleHWID, v.Groups, v.Groups != nil, v.Strategy, v.NextPlan)
 			if limitErr != nil {
 				if code == 503 {
 					fail(w, http.StatusServiceUnavailable)

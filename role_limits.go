@@ -16,7 +16,7 @@ type effectiveUserLimits struct {
 	allowedGroups                                                      []int64
 }
 
-func enforceUserRoleLimits(tx *sql.Tx, adminID int64, creating bool, limit *int64, expire *time.Time,
+func enforceUserRoleLimits(tx *sql.Tx, adminID int64, creating bool, currentUserID int64, limit *int64, expire *time.Time,
 	hwid *int, groups []int64, groupsProvided bool, strategy *string, nextPlan json.RawMessage) (int, error) {
 	var v effectiveUserLimits
 	var allowedRaw []byte
@@ -49,7 +49,7 @@ func enforceUserRoleLimits(tx *sql.Tx, adminID int64, creating bool, limit *int6
 			return 503, err
 		}
 		var count int64
-		if err = tx.QueryRow("SELECT count(*) FROM users WHERE admin_id=$1", adminID).Scan(&count); err != nil {
+		if err = tx.QueryRow("SELECT count(*) FROM users WHERE admin_id=$1 AND id<>$2", adminID, currentUserID).Scan(&count); err != nil {
 			return 503, err
 		}
 		if count >= v.maxUsers.Int64 {

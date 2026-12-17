@@ -417,7 +417,7 @@ func TestRoleUserLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := int64(50)
-	code, limitErr := enforceUserRoleLimits(tx, adminID, false, &bad, nil, nil, nil, false, nil, nil)
+	code, limitErr := enforceUserRoleLimits(tx, adminID, false, 0, &bad, nil, nil, nil, false, nil, nil)
 	tx.Rollback()
 	if code != 400 || limitErr == nil {
 		t.Fatalf("expected data limit minimum rejection, got code=%d err=%v", code, limitErr)
@@ -427,7 +427,7 @@ func TestRoleUserLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, limitErr = enforceUserRoleLimits(tx, adminID, true, &good, nil, nil, nil, false, nil, nil)
+	code, limitErr = enforceUserRoleLimits(tx, adminID, true, 0, &good, nil, nil, nil, false, nil, nil)
 	tx.Rollback()
 	if code != 0 || limitErr != nil {
 		t.Fatalf("valid role limits rejected: code=%d err=%v", code, limitErr)
@@ -439,7 +439,7 @@ func TestRoleUserLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, limitErr = enforceUserRoleLimits(tx, adminID, true, &good, nil, nil, nil, false, nil, nil)
+	code, limitErr = enforceUserRoleLimits(tx, adminID, true, 0, &good, nil, nil, nil, false, nil, nil)
 	tx.Rollback()
 	if code != 400 || limitErr == nil {
 		t.Fatalf("expected max_users rejection, got code=%d err=%v", code, limitErr)
