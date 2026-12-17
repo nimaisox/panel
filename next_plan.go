@@ -91,7 +91,7 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 	if templateID.Valid {
 		err = tx.QueryRowContext(ctx, `SELECT data_limit,expire_duration,status::text,on_hold_timeout,
  data_limit_reset_strategy::text,extra_settings
- FROM user_templates WHERE id=$1 AND NOT is_disabled`, templateID.Int64).
+ FROM user_templates WHERE id=$1`, templateID.Int64).
 			Scan(&nextLimit, &nextExpire, &newStatus, &onHoldTimeout, &resetStrategy, &extraSettings)
 		if err != nil {
 			return err
@@ -103,19 +103,8 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 		if newStatus == "on_hold" {
 			onHoldDuration = nextExpire
 			expireSQL = nil
-			if onHoldTimeout != nil {
-				var timeoutSeconds int64
-				if v, ok := onHoldTimeout.(int64); ok {
-					timeoutSeconds = v
-				}
-				if timeoutSeconds > 0 {
-					onHoldTimeout = timeoutSeconds
-					if _, err := tx.ExecContext(ctx, `UPDATE users SET on_hold_timeout=now()+make_interval(secs=>least($1::bigint,2147483647)) WHERE id=$2`, timeoutSeconds, userID); err != nil {
-						return err
-					}
-				} else {
-					onHoldTimeout = nil
-				}
+			if timeoutSeconds, ok := onHoldTimeout.(int64); ok && timeoutSeconds > 0 {
+				onHoldTimeout = timeoutSeconds
 			} else {
 				onHoldTimeout = nil
 			}
