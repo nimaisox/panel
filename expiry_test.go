@@ -45,13 +45,13 @@ VALUES
 	}
 
 	want := map[string]string{
-		"expired-user": "expired",
-		"limited-user": "limited",
+		"expired-user":        "expired",
+		"limited-user":        "limited",
 		"expired-and-limited": "expired",
-		"below-limit": "active",
-		"unlimited-user": "active",
-		"already-limited": "limited",
-		"on-hold-user": "on_hold",
+		"below-limit":         "active",
+		"unlimited-user":      "active",
+		"already-limited":     "limited",
+		"on-hold-user":        "on_hold",
 	}
 	for username, status := range want {
 		var got string
@@ -144,13 +144,13 @@ VALUES
 	}
 	want := map[string]struct {
 		status string
-		usage int64
-		logs int
+		usage  int64
+		logs   int
 	}{
-		"daily-due": {"active", 0, 1},
+		"daily-due":      {"active", 0, 1},
 		"weekly-not-due": {"active", 50, 0},
-		"weekly-due": {"active", 0, 1},
-		"never-reset": {"active", 10, 0},
+		"weekly-due":     {"active", 0, 1},
+		"never-reset":    {"active", 10, 0},
 	}
 	for username, expected := range want {
 		var status string
