@@ -290,15 +290,21 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 	if json.Unmarshal(value, &allowed) == nil {
 		return allowed
 	}
-	var scoped struct {
-		Scope int `json:"scope"`
+	var scoped map[string]json.RawMessage
+	if json.Unmarshal(value, &scoped) != nil || len(scoped) != 1 {
+		return false
 	}
-	if json.Unmarshal(value, &scoped) != nil {
+	rawScope, exists := scoped["scope"]
+	if !exists {
+		return false
+	}
+	var scope int
+	if json.Unmarshal(rawScope, &scope) != nil {
 		return false
 	}
 	// Scope=1 means own resources. Until every handler applies owner filters,
-	// only scope=all can be safely granted to an owner API key.
-	return scoped.Scope >= 2
+	// only the exact scope=all value is safe for API keys.
+	return scope == 2
 }
 
 func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
