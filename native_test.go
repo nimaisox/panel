@@ -502,6 +502,68 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 }
 
+
+func TestCoreCRUDAndOrdering(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "coreowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(method, path, body, token string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d body=%s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	login := request("POST", "/api/admin/token", "username=coreowner&password=sample-pass-1234", "", http.StatusOK)
+	var auth struct { Token string `json:"access_token"` }
+	if err := json.Unmarshal([]byte(login), &auth); err != nil || auth.Token == "" {
+		t.Fatalf("owner login failed: %s", login)
+	}
+	config := "{"inbounds":[],"outbounds":[]}"
+	created := request("POST", "/api/core", "{"name":"test-core-a","config":"+config+","type":"xray","exclude_inbound_tags":["a"],"fallbacks_inbound_tags":["b"]}", auth.Token, http.StatusCreated)
+	var first struct { ID int64 `json:"id"`; Name string `json:"name"` }
+	if err := json.Unmarshal([]byte(created), &first); err != nil || first.ID <= 1 || first.Name != "test-core-a" {
+		t.Fatalf("invalid create response: %s", created)
+	}
+	second := request("POST", "/api/core", "{"name":"test-core-b","config":"+config+"}", auth.Token, http.StatusCreated)
+	var next struct { ID int64 `json:"id"` }
+	if err := json.Unmarshal([]byte(second), &next); err != nil || next.ID <= 1 {
+		t.Fatalf("invalid second create response: %s", second)
+	}
+	updated := request("PUT", "/api/core/"+strconv.FormatInt(first.ID, 10), "{"name":"renamed-core","config":"+config+","exclude_inbound_tags":[]}", auth.Token, http.StatusOK)
+	if !strings.Contains(updated, ""name":"renamed-core"") || !strings.Contains(updated, ""exclude_inbound_tags":[]") {
+		t.Fatalf("core update was not applied: %s", updated)
+	}
+	orderBody := "{"ordered_ids":["+strconv.FormatInt(next.ID, 10)+","+strconv.FormatInt(first.ID, 10)+"]}"
+	request("PUT", "/api/cores/order", orderBody, auth.Token, http.StatusNoContent)
+	ordered := request("GET", "/api/cores", "", auth.Token, http.StatusOK)
+	if strings.Index(ordered, "test-core-b") > strings.Index(ordered, "renamed-core") {
+		t.Fatalf("core order was not applied: %s", ordered)
+	}
+	request("DELETE", "/api/core/1", "", auth.Token, http.StatusForbidden)
+	bulkBody := "{"ids":["+strconv.FormatInt(first.ID, 10)+","+strconv.FormatInt(next.ID, 10)+"]}"
+	request("POST", "/api/cores/bulk/delete", bulkBody, auth.Token, http.StatusOK)
+	remaining := request("GET", "/api/cores", "", auth.Token, http.StatusOK)
+	if !strings.Contains(remaining, ""count":1") || strings.Contains(remaining, "renamed-core") || strings.Contains(remaining, "test-core-b") {
+		t.Fatalf("bulk core deletion failed: %s", remaining)
+	}
+	request("POST", "/api/core", "{"name":"bad","config":{}}", auth.Token, http.StatusUnprocessableEntity)
+}
+
 func TestValidateAPIKeyPermissions(t *testing.T) {
 	cases := []struct {
 		name        string
