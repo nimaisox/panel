@@ -158,8 +158,8 @@ func (p *panel) coreWrite(w http.ResponseWriter, r *http.Request) {
 			fallback = strings.Join(*input.FallbackInboundTags, ",")
 		}
 		var raw []byte
-		err := p.db.QueryRowContext(r.Context(), "INSERT INTO core_configs(name,config,type,exclude_inbound_tags,fallbacks_inbound_tags,sort_order) "+
-			"VALUES($1,$2::json,$3::coretype,$4,$5,(SELECT coalesce(max(sort_order),-1)+1 FROM core_configs)) "+
+		err := p.db.QueryRowContext(r.Context(), "INSERT INTO core_configs(created_at,name,config,type,exclude_inbound_tags,fallbacks_inbound_tags,sort_order) "+
+			"VALUES(CURRENT_TIMESTAMP,$1,$2::json,$3::coretype,$4,$5,(SELECT coalesce(max(sort_order),-1)+1 FROM core_configs)) "+
 			"RETURNING json_build_object('id',id,'name',name,'config',config,'type',type,'exclude_inbound_tags',coalesce(string_to_array(exclude_inbound_tags,','),'{}'),"+
 			"'fallbacks_inbound_tags',coalesce(string_to_array(fallbacks_inbound_tags,','),'{}'),'sort_order',sort_order,'created_at',created_at)",
 			*input.Name, []byte(input.Config), kind, exclude, fallback).Scan(&raw)
