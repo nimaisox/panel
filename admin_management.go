@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -30,6 +31,32 @@ type adminInput struct {
 	PermissionOverrides json.RawMessage `json:"permission_overrides"`
 }
 
+
+func validAdminPassword(password, username string) bool {
+	if len(password) < 12 || len([]byte(password)) > 72 || strings.Contains(password, `"`) {
+		return false
+	}
+	var digits, upper, lower, special int
+	for _, r := range password {
+		if unicode.IsDigit(r) {
+			digits++
+		}
+		if unicode.IsUpper(r) {
+			upper++
+		}
+		if unicode.IsLower(r) {
+			lower++
+		}
+		if strings.ContainsRune("!@#$%^&*()-_=+[]{}|;:,.<>?/~`", r) {
+			special++
+		}
+	}
+	if digits < 2 || upper < 2 || lower < 2 || special < 1 {
+		return false
+	}
+	return username == "" || !strings.Contains(strings.ToLower(password), strings.ToLower(username))
+}
+
 func decodeAdminInput(w http.ResponseWriter, r *http.Request, creating bool) (adminInput, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var input adminInput
@@ -46,7 +73,7 @@ func decodeAdminInput(w http.ResponseWriter, r *http.Request, creating bool) (ad
 		fail(w, http.StatusUnprocessableEntity)
 		return input, false
 	}
-	if input.Password != nil && (len(*input.Password) < 8 || len(*input.Password) > 72) {
+	if input.Password != nil && !validAdminPassword(*input.Password, input.Username) {
 		fail(w, http.StatusUnprocessableEntity)
 		return input, false
 	}
