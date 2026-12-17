@@ -21,9 +21,10 @@ The migration currently includes:
 
 - A Go HTTP server and the compiled web dashboard.
 - PostgreSQL connection handling and an embedded initial schema.
-- Owner initialization and JWT-based owner authentication.
+- Owner initialization, JWT-based owner authentication, and restricted API-key authentication for active owner accounts.
 - User, group, host, subscription, and system API functionality implemented in this branch.
 - Read-only operation by default, with explicit write-mode opt-in.
+- API keys currently require write mode for atomic request accounting and are accepted only for active owners with inherited permissions. Custom API-key permissions and non-owner API keys remain disabled until endpoint-level RBAC is implemented.
 - Optional gRPC node registration, synchronization, and traffic accounting for supported Xray nodes.
 - User expiry, traffic-limit processing, usage history, and queued next-plan activation, including User Template activation.
 - Automated Go formatting, static analysis, and PostgreSQL-backed tests.
