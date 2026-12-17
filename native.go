@@ -314,9 +314,9 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		resource = "nodes"
 	case strings.HasPrefix(path, "/api/cores"), strings.HasPrefix(path, "/api/core/"), path == "/api/core":
 		resource = "cores"
-	case strings.HasPrefix(path, "/api/user_templates"), strings.HasPrefix(path, "/api/user_template/"):
+	case strings.HasPrefix(path, "/api/user_templates"), strings.HasPrefix(path, "/api/user_template/"), path == "/api/user_template":
 		resource = "templates"
-	case strings.HasPrefix(path, "/api/client_templates"), strings.HasPrefix(path, "/api/client_template/"):
+	case strings.HasPrefix(path, "/api/client_templates"), strings.HasPrefix(path, "/api/client_template/"), path == "/api/client_template":
 		resource = "client_templates"
 	case strings.HasPrefix(path, "/api/admin-role"):
 		resource = "admin_roles"
@@ -425,6 +425,16 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 	}
 	if scope == 2 {
 		return true
+	}
+	// Python's require_permission accepts OWN on resources without owner rows;
+	// their individual handlers apply resource-specific access rules (notably
+	// group/template allowlists and API-key ownership). Users/admins are scoped
+	// separately below. A missing grant or scope=NONE still denies access.
+	if scope == 1 {
+		switch permission.Resource {
+		case "groups", "templates", "client_templates", "nodes", "hosts", "cores", "settings", "system", "admin_roles", "api_keys":
+			return true
+		}
 	}
 	// Admin own scope is limited to listing the current admin and self-targeted
 	// updates/resets. Other admin records are never treated as owned resources.
@@ -572,6 +582,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	p.apiKeyRoutes(mux)
 	p.adminManagementRoutes(mux)
 	p.catalog(mux)
+	p.userTemplateRoutes(mux)
 	mux.HandleFunc("POST /api/admin/token", p.login)
 	mux.HandleFunc("GET /api/admin", p.protected(p.profile))
 	mux.HandleFunc("GET /api/system", p.protected(p.stats))

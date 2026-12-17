@@ -83,6 +83,11 @@ func (p *panel) groupWrite(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409)
 			return
 		}
+		groupID, _ := strconv.ParseInt(id, 10, 64)
+		if err := removeRoleAccessIDs(r.Context(), tx, "allowed_group_ids", []int64{groupID}); err != nil {
+			fail(w, 503)
+			return
+		}
 		if tx.Commit() != nil {
 			fail(w, 503)
 			return
