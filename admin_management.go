@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -443,6 +444,7 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		WHERE id=$1`,
 		id, passwordHash, roleID, dataLimit, telegram, webhook, subTemplate, subDomain, profileTitle, supportURL, customVars, note, notification, overrides, status, input.DataLimit != nil)
 	if err != nil {
+		log.Printf("update admin %d: %v", id, err)
 		fail(w, http.StatusServiceUnavailable)
 		return
 	}
