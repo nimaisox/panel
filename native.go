@@ -117,9 +117,8 @@ func apiKeyHash(raw string) (string, bool) {
 	return "v1$" + lookup + "$sha256$" + hex.EncodeToString(digest[:]), true
 }
 
-// API keys are currently accepted only for active owner accounts with inherited
-// permissions. Custom grants remain unavailable until endpoint-level RBAC is
-// implemented; rejecting them is safer than silently granting owner access.
+// API keys are restricted to owner accounts until scoped data access is
+// implemented. Custom key permissions are enforced per endpoint below.
 func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw string) bool {
 	if !p.write {
 		fail(w, 503)
@@ -139,16 +138,19 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	var keyID, adminID int64
 	var username string
 	var maxRequests sql.NullInt64
-	var deleteOnLimit bool
-	err = tx.QueryRowContext(r.Context(), `SELECT k.id,a.id,a.username,k.max_requests,k.delete_on_limit
+	var deleteOnLimit, inheritPermissions bool
+	var rolePermissions, keyPermissions []byte
+	err = tx.QueryRowContext(r.Context(), `SELECT k.id,a.id,a.username,k.max_requests,k.delete_on_limit,
+		k.inherit_permissions,role.permissions::text,k.permissions::text
 		FROM api_keys k
 		JOIN admins a ON a.id=k.admin_id
 		JOIN admin_roles role ON role.id=a.role_id
-		WHERE k.key_hash=$1 AND k.status='active' AND k.inherit_permissions
+		WHERE k.key_hash=$1 AND k.status='active'
 		AND a.status='active' AND role.is_owner
 		AND (k.expire_date IS NULL OR k.expire_date>CURRENT_TIMESTAMP)
 		AND (k.max_requests IS NULL OR k.request_count<k.max_requests)
-		FOR UPDATE OF k`, hash).Scan(&keyID, &adminID, &username, &maxRequests, &deleteOnLimit)
+		FOR UPDATE OF k`, hash).Scan(&keyID, &adminID, &username, &maxRequests, &deleteOnLimit,
+		&inheritPermissions, &rolePermissions, &keyPermissions)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 401)
 		return false
@@ -157,6 +159,15 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 		fail(w, 503)
 		return false
 	}
+	permissions := rolePermissions
+	if !inheritPermissions {
+		permissions = keyPermissions
+	}
+	if !apiKeyAllows(r, permissions) {
+		fail(w, 403)
+		return false
+	}
+	r.SetPathValue("apiKeyID", strconv.FormatInt(keyID, 10))
 	var requestCount int64
 	if err = tx.QueryRowContext(r.Context(), "UPDATE api_keys SET request_count=request_count+1 WHERE id=$1 RETURNING request_count", keyID).Scan(&requestCount); err != nil {
 		fail(w, 503)
@@ -175,6 +186,113 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	r.SetPathValue("owner", username)
 	r.SetPathValue("ownerID", strconv.FormatInt(adminID, 10))
 	return true
+}
+
+
+type apiPermission struct {
+	Resource string
+	Action   string
+}
+
+// apiRoutePermission maps API routes to the resource/action vocabulary stored
+// in admin_roles.permissions and api_keys.permissions. Unknown routes are
+// denied to custom API keys rather than implicitly inheriting owner access.
+func apiRoutePermission(r *http.Request) (apiPermission, bool) {
+	path := r.URL.Path
+	resource := ""
+	switch {
+	case path == "/api/admin":
+		return apiPermission{}, false
+	case strings.HasPrefix(path, "/api/users"), strings.HasPrefix(path, "/api/user/"), path == "/api/user":
+		resource = "users"
+	case strings.HasPrefix(path, "/api/admins"), strings.HasPrefix(path, "/api/admin/"):
+		resource = "admins"
+	case strings.HasPrefix(path, "/api/groups"), strings.HasPrefix(path, "/api/group/"):
+		resource = "groups"
+	case strings.HasPrefix(path, "/api/nodes"), strings.HasPrefix(path, "/api/node/"):
+		resource = "nodes"
+	case strings.HasPrefix(path, "/api/hosts"), strings.HasPrefix(path, "/api/host/"):
+		resource = "hosts"
+	case strings.HasPrefix(path, "/api/cores"), strings.HasPrefix(path, "/api/core/"):
+		resource = "cores"
+	case strings.HasPrefix(path, "/api/user_templates"), strings.HasPrefix(path, "/api/user_template/"):
+		resource = "templates"
+	case strings.HasPrefix(path, "/api/client_templates"), strings.HasPrefix(path, "/api/client_template/"):
+		resource = "client_templates"
+	case strings.HasPrefix(path, "/api/admin-roles"):
+		resource = "admin_roles"
+	case strings.HasPrefix(path, "/api/api-keys"), strings.HasPrefix(path, "/api/api_key"):
+		resource = "api_keys"
+	case strings.HasPrefix(path, "/api/settings"):
+		resource = "settings"
+	case strings.HasPrefix(path, "/api/system"), path == "/api/inbounds":
+		resource = "system"
+	default:
+		return apiPermission{}, false
+	}
+	action := "read"
+	if strings.HasSuffix(path, "/simple") {
+		action = "read_simple"
+	} else {
+		switch r.Method {
+		case http.MethodPost:
+			action = "create"
+		case http.MethodPut, http.MethodPatch:
+			action = "update"
+		case http.MethodDelete:
+			action = "delete"
+		}
+	}
+	if strings.Contains(path, "/reset") {
+		action = "reset_usage"
+	}
+	if strings.Contains(path, "revoke") {
+		action = "revoke_sub"
+	}
+	if strings.Contains(path, "active_next") {
+		action = "activate_next_plan"
+	}
+	if strings.Contains(path, "reconnect") {
+		action = "reconnect"
+	}
+	if strings.Contains(path, "logs") {
+		action = "logs"
+	}
+	if strings.Contains(path, "stats") {
+		action = "stats"
+	}
+	if strings.Contains(path, "update_core") {
+		action = "update_core"
+	}
+	return apiPermission{Resource: resource, Action: action}, true
+}
+
+func apiKeyAllows(r *http.Request, raw []byte) bool {
+	permission, mapped := apiRoutePermission(r)
+	if !mapped {
+		return r.URL.Path == "/api/admin"
+	}
+	var permissions map[string]map[string]json.RawMessage
+	if json.Unmarshal(raw, &permissions) != nil {
+		return false
+	}
+	value := permissions[permission.Resource][permission.Action]
+	if len(value) == 0 || string(value) == "null" {
+		return false
+	}
+	var allowed bool
+	if json.Unmarshal(value, &allowed) == nil {
+		return allowed
+	}
+	var scoped struct {
+		Scope int `json:"scope"`
+	}
+	if json.Unmarshal(value, &scoped) != nil {
+		return false
+	}
+	// Scope=1 means own resources. Until every handler applies owner filters,
+	// only scope=all can be safely granted to an owner API key.
+	return scoped.Scope >= 2
 }
 
 func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
