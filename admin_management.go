@@ -920,14 +920,31 @@ func (p *panel) bulkAdminAction(action string) http.HandlerFunc {
 
 func (p *panel) enqueueAdminUsers(ctx context.Context, tx *sql.Tx, adminID int64) error {
 	rows, err := tx.QueryContext(ctx, "SELECT id FROM users WHERE admin_id=$1 ORDER BY id", adminID)
-	if err != nil { return err }
-	defer rows.Close()
+	if err != nil {
+		return err
+	}
+	ids := []int64{}
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil { return err }
-		if err := p.enqueue(tx,id,""); err != nil { return err }
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := p.enqueue(tx, id, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *panel) resetAdminUsage(w http.ResponseWriter, r *http.Request) {
