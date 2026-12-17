@@ -571,14 +571,14 @@ func TestCoreCRUDAndOrdering(t *testing.T) {
 	if !strings.Contains(updated, `"name":"renamed-core"`) || !strings.Contains(updated, `"exclude_inbound_tags":[]`) {
 		t.Fatalf("core update was not applied: %s", updated)
 	}
-	orderBody := `{"ordered_ids":[`+strconv.FormatInt(nextID, 10)+","+strconv.FormatInt(firstID, 10)+"]} `
+	orderBody := `{"ordered_ids":[` + strconv.FormatInt(nextID, 10) + "," + strconv.FormatInt(firstID, 10) + `]}``
 	request("PUT", "/api/cores/order", orderBody, token, http.StatusNoContent)
 	ordered := request("GET", "/api/cores", "", token, http.StatusOK)
 	if strings.Index(ordered, "test-core-b") > strings.Index(ordered, "renamed-core") {
 		t.Fatalf("core order was not applied: %s", ordered)
 	}
 	request("DELETE", "/api/core/1", "", token, http.StatusForbidden)
-	bulkBody := `{"ids":[`+strconv.FormatInt(firstID, 10)+","+strconv.FormatInt(nextID, 10)+"]} `
+	bulkBody := `{"ids":[` + strconv.FormatInt(firstID, 10) + "," + strconv.FormatInt(nextID, 10) + `]}``
 	request("POST", "/api/cores/bulk/delete", bulkBody, token, http.StatusOK)
 	remaining := request("GET", "/api/cores", "", token, http.StatusOK)
 	if !strings.Contains(remaining, `"count":1`) || strings.Contains(remaining, "renamed-core") || strings.Contains(remaining, "test-core-b") {
