@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -434,7 +433,7 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		sub_domain=COALESCE($8,sub_domain),
 		profile_title=COALESCE($9,profile_title),
 		support_url=COALESCE($10,support_url),
-		custom_variables=COALESCE($11::jsonb,custom_variables),
+		custom_variables=COALESCE($11::json,custom_variables),
 		note=COALESCE($12,note),
 		notification_enable=COALESCE($13::jsonb,notification_enable),
 		permission_overrides=COALESCE($14::jsonb,permission_overrides),
@@ -444,7 +443,6 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		WHERE id=$1`,
 		id, passwordHash, roleID, dataLimit, telegram, webhook, subTemplate, subDomain, profileTitle, supportURL, customVars, note, notification, overrides, status, input.DataLimit != nil)
 	if err != nil {
-		log.Printf("update admin %d: %v", id, err)
 		fail(w, http.StatusServiceUnavailable)
 		return
 	}
