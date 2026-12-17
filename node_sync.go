@@ -138,6 +138,7 @@ func nodeUsers(tx *sql.Tx, id int64, ids []int64) ([]*pb.User, error) {
  AND (u.expire IS NULL OR u.expire>now()) AND (coalesce(u.data_limit,0)=0 OR u.used_traffic<u.data_limit)
  AND (a.id IS NULL OR a.status='active' OR (a.status='limited' AND NOT r.disconnect_users_when_limited)
  OR (a.status='disabled' AND NOT r.disconnect_users_when_disabled))
+ AND (SELECT status FROM nodes WHERE id=$1) <> 'limited'
  GROUP BY u.id ORDER BY u.id`, ids)
 	if err != nil {
 		return nil, err
@@ -208,7 +209,7 @@ func (p *panel) deliver(ctx context.Context, id int64, full bool) int {
 	if n.kind != "grpc" || n.proxy != "" {
 		return 501
 	}
-	if n.state != "connected" {
+	if n.state != "connected" && n.state != "limited" {
 		return 406
 	}
 	var revisions, ids []int64
@@ -295,7 +296,7 @@ func (p *panel) runSync(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		rows, e := p.db.QueryContext(ctx, `SELECT DISTINCT node_id FROM panel_node_changes JOIN nodes ON id=node_id WHERE status='connected' AND connection_type='grpc' ORDER BY node_id`)
+		rows, e := p.db.QueryContext(ctx, `SELECT DISTINCT node_id FROM panel_node_changes JOIN nodes ON id=node_id WHERE status IN ('connected','limited') AND connection_type='grpc' ORDER BY node_id`)
 		if e != nil {
 			if ctx.Err() == nil {
 				log.Print("cannot read node changes")

@@ -297,6 +297,8 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 		{"admin usage detail requires read", "/api/admin/by-id/42/usage", "GET", `{"admins":{"read":true}}`, true},
 		{"core restart uses node update core permission", "/api/core/2/restart", "POST", `{"nodes":{"update_core":true}}`, true},
 		{"core restart not granted by core create", "/api/core/2/restart", "POST", `{"cores":{"create":true}}`, false},
+		{"node reset uses node update permission", "/api/node/7/reset", "POST", `{"nodes":{"update":true}}`, true},
+		{"node reset not granted by node stats", "/api/node/7/reset", "POST", `{"nodes":{"stats":true}}`, false},
 		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
 		{"allowed own scope with row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, true},
 		{"admin own scope list", "/api/admins", "GET", `{"admins":{"read":{"scope":1}}}`, true},

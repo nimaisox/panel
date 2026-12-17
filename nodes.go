@@ -69,6 +69,7 @@ func (p *panel) nodeRoutes(m *http.ServeMux) {
 		m.HandleFunc("POST /api/node/{nodeID}/reconnect", p.protected(p.reconnect))
 		m.HandleFunc("POST /api/node", p.protected(p.registerNode))
 	}
+	m.HandleFunc("POST /api/node/{nodeID}/reset", p.protected(p.resetNodeUsage))
 }
 
 func parseID(s string) (int64, bool) {
@@ -325,10 +326,12 @@ func (p *panel) registerNode(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422)
 		return
 	}
-	if v.Limit != 0 || v.Reset != "" && v.Reset != "no_reset" {
-		fail(w, 501)
+	if v.Limit < 0 || (v.Reset != "" && v.Reset != "no_reset" && v.Reset != "day" && v.Reset != "week" && v.Reset != "month" && v.Reset != "year") || v.ResetTime < -1 {
+		fail(w, 422)
 		return
 	}
+	if v.Reset == "" { v.Reset = "no_reset" }
+	if v.Reset == "no_reset" && v.ResetTime == 0 { v.ResetTime = -1 }
 	var exists bool
 	if err := p.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM core_configs WHERE id=$1 AND type='xray')", v.Core).Scan(&exists); err != nil || !exists {
 		fail(w, 422)
@@ -346,14 +349,41 @@ func (p *panel) registerNode(w http.ResponseWriter, r *http.Request) {
 	}
 	var raw []byte
 	err = p.db.QueryRowContext(r.Context(), `INSERT INTO nodes AS n(name,address,port,connection_type,api_port,core_config_id,api_key,server_ca,default_timeout,internal_timeout,keep_alive,usage_coefficient,
- node_version,xray_version,status,created_at,last_status_change,uplink,downlink)
- VALUES($1,$2,$3,'grpc',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'connected',now(),now(),0,0)
- RETURNING `+nodeJSON, v.Name, v.Address, v.Port, v.APIport, v.Core, v.Key, v.CA, v.Timeout, v.Internal, v.Keep, v.Coefficient, info.NodeVersion, info.CoreVersion).Scan(&raw)
+ node_version,xray_version,status,created_at,last_status_change,uplink,downlink,data_limit,data_limit_reset_strategy,reset_time)
+ VALUES($1,$2,$3,'grpc',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'connected',now(),now(),0,0,$14,$15,$16)
+ RETURNING `+nodeJSON, v.Name, v.Address, v.Port, v.APIport, v.Core, v.Key, v.CA, v.Timeout, v.Internal, v.Keep, v.Coefficient, info.NodeVersion, info.CoreVersion, v.Limit, v.Reset, v.ResetTime).Scan(&raw)
 	if err != nil {
 		fail(w, 409)
 		return
 	}
 	reply(w, 201, json.RawMessage(raw))
+}
+
+func (p *panel) resetNodeUsage(w http.ResponseWriter, r *http.Request) {
+	if !p.write { fail(w, http.StatusServiceUnavailable); return }
+	id, ok := parseID(r.PathValue("nodeID"))
+	if !ok { fail(w, http.StatusUnprocessableEntity); return }
+	tx, err := p.db.BeginTx(r.Context(), nil)
+	if err != nil { fail(w, http.StatusServiceUnavailable); return }
+	defer tx.Rollback()
+	var status string
+	var uplink, downlink int64
+	err = tx.QueryRowContext(r.Context(), "SELECT status::text,uplink,downlink FROM nodes WHERE id=$1 FOR UPDATE", id).Scan(&status, &uplink, &downlink)
+	if errors.Is(err, sql.ErrNoRows) { fail(w, http.StatusNotFound); return }
+	if err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if status == "limited" && !p.nodeSync {
+		reply(w, http.StatusNotImplemented, object{"detail":"Resetting a limited node requires -sync-nodes"})
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_usage_reset_logs(created_at,node_id,uplink,downlink) VALUES(now(),$1,$2,$3)", id, uplink, downlink); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if status == "limited" {
+		if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET uplink=0,downlink=0,status='connected',last_status_change=now() WHERE id=$1", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
+		if _, err = tx.ExecContext(r.Context(), "INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	} else if _, err = tx.ExecContext(r.Context(), "UPDATE nodes SET uplink=0,downlink=0 WHERE id=$1", id); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if err = tx.Commit(); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	var raw []byte
+	if err = p.db.QueryRowContext(r.Context(), "SELECT "+nodeJSON+" FROM nodes n WHERE n.id=$1", id).Scan(&raw); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	reply(w, http.StatusOK, json.RawMessage(raw))
 }
 
 func (p *panel) reconnect(w http.ResponseWriter, r *http.Request) {
