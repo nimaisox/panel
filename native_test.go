@@ -283,9 +283,9 @@ func TestAdminRoleManagement(t *testing.T) {
 	}
 	created := request("POST", "/api/admin-role", `{"name":"custom-role"}`, login.Token, http.StatusCreated)
 	var role struct {
-		ID int64 `json:"id"`
-		Name string `json:"name"`
-		IsOwner bool `json:"is_owner"`
+		ID      int64  `json:"id"`
+		Name    string `json:"name"`
+		IsOwner bool   `json:"is_owner"`
 	}
 	if err := json.Unmarshal([]byte(created), &role); err != nil || role.ID <= 3 || role.Name != "custom-role" || role.IsOwner {
 		t.Fatalf("unexpected created role: %s", created)
