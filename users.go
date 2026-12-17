@@ -132,7 +132,12 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path != "/api/users" {
 		f, arg := userFilter(r)
-		v, e := p.userObject(p.db.QueryRowContext(r.Context(), userQuery+" WHERE "+f, arg), key)
+		args := []any{arg}
+		if r.PathValue("ownScope") == "true" {
+			f += " AND u.admin_id=$2"
+			args = append(args, mustAdminID(r))
+		}
+		v, e := p.userObject(p.db.QueryRowContext(r.Context(), userQuery+" WHERE "+f, args...), key)
 		if e == sql.ErrNoRows {
 			fail(w, 404)
 			return
@@ -147,6 +152,10 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	conditions := []string{"TRUE"}
 	args := []any{}
+	if r.PathValue("ownScope") == "true" {
+		conditions = append(conditions, "u.admin_id=?")
+		args = append(args, mustAdminID(r))
+	}
 	for param, col := range map[string]string{"ids": "u.id", "username": "u.username", "usernames": "u.username", "status": "u.status", "admin": "a.username", "admin_ids": "u.admin_id"} {
 		if vals := q[param]; len(vals) > 0 {
 			conditions = append(conditions, col+" IN (?"+strings.Repeat(",?", len(vals)-1)+")")
