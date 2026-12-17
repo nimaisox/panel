@@ -64,7 +64,6 @@ VALUES
 	}
 }
 
-
 func TestOnHoldTimeoutDisableAndDelete(t *testing.T) {
 	for _, action := range []string{"disable", "delete"} {
 		t.Run(action, func(t *testing.T) {
@@ -114,7 +113,6 @@ func TestOnHoldTimeoutDisableAndDelete(t *testing.T) {
 		})
 	}
 }
-
 
 func TestPeriodicUsageReset(t *testing.T) {
 	dsn := testDB(t)
