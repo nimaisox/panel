@@ -411,7 +411,13 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 		t.Fatalf("bad role create response: %s", roleJSON)
 	}
 	managerBody := `{"username":"keymanager","password":"ExamplePass12!","role_id":` + strconv.FormatInt(role.ID, 10) + `}`
-	request("POST", "/api/admin", managerBody, login.Token, http.StatusCreated)
+	managerJSON := request("POST", "/api/admin", managerBody, login.Token, http.StatusCreated)
+	var managerRecord struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(managerJSON), &managerRecord); err != nil || managerRecord.ID <= 0 {
+		t.Fatalf("bad manager create response: %s", managerJSON)
+	}
 	managerLogin := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=keymanager&password=ExamplePass12!"))
 	managerLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	managerLoginResponse := httptest.NewRecorder()
@@ -471,6 +477,12 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 	request("DELETE", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNoContent)
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNotFound)
+	bulkIDs := `{"ids":[` + strconv.FormatInt(managerRecord.ID, 10) + `]}`
+	request("POST", "/api/admins/bulk/disable", bulkIDs, login.Token, http.StatusOK)
+	request("POST", "/api/admins/bulk/enable", bulkIDs, login.Token, http.StatusOK)
+	request("POST", "/api/admins/bulk/reset", bulkIDs, login.Token, http.StatusOK)
+	request("POST", "/api/admins/bulk/delete", bulkIDs, login.Token, http.StatusOK)
+	request("GET", "/api/admin/by-id/"+strconv.FormatInt(managerRecord.ID, 10), "", login.Token, http.StatusNotFound)
 }
 
 func TestValidateAPIKeyPermissions(t *testing.T) {
