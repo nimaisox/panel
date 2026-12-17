@@ -387,6 +387,42 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 	request("GET", "/api/api_keys", "", "", http.StatusUnauthorized)
 	request("GET", "/api/api_keys", "", login.Token, http.StatusOK)
+	roleBody := `{"name":"key-manager-role","permissions":{"api_keys":{"create":true,"read":true,"update":true,"delete":true},"users":{"read_simple":true}}}`
+	roleJSON := request("POST", "/api/admin-role", roleBody, login.Token, http.StatusCreated)
+	var role struct { ID int64 `json:"id"` }
+	if err := json.Unmarshal([]byte(roleJSON), &role); err != nil || role.ID <= 0 {
+		t.Fatalf("bad role create response: %s", roleJSON)
+	}
+	managerBody := `{"username":"keymanager","password":"ExamplePass12!","role_id":` + strconv.FormatInt(role.ID, 10) + `}`
+	request("POST", "/api/admin", managerBody, login.Token, http.StatusCreated)
+	managerLogin := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=keymanager&password=ExamplePass12!"))
+	managerLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	managerLoginResponse := httptest.NewRecorder()
+	h.ServeHTTP(managerLoginResponse, managerLogin)
+	if managerLoginResponse.Code != http.StatusOK {
+		t.Fatalf("manager login got %d: %s", managerLoginResponse.Code, managerLoginResponse.Body.String())
+	}
+	var managerAuth struct { Token string `json:"access_token"` }
+	if err := json.Unmarshal(managerLoginResponse.Body.Bytes(), &managerAuth); err != nil || managerAuth.Token == "" {
+		t.Fatalf("missing manager token: %s", managerLoginResponse.Body.String())
+	}
+	managerCreated := request("POST", "/api/api_key", `{"name":"manager-key","inherit_permissions":false,"permissions":{"api_keys":{"create":true},"users":{"read_simple":true}}}`, managerAuth.Token, http.StatusCreated)
+	var managerKey struct {
+		ID int64 `json:"id"`
+		Secret string `json:"api_key"`
+	}
+	if err := json.Unmarshal([]byte(managerCreated), &managerKey); err != nil || managerKey.ID <= 0 || !strings.HasPrefix(managerKey.Secret, "pg_key_") {
+		t.Fatalf("bad manager API key response: %s", managerCreated)
+	}
+	managerList := request("GET", "/api/api_keys", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(managerList, `"total":1`) || strings.Contains(managerList, `"name":"integration-key"`) {
+		t.Fatalf("manager API key list was not scoped: %s", managerList)
+	}
+	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", managerAuth.Token, http.StatusNotFound)
+	request("GET", "/api/users/simple", "", managerAuth.Token, http.StatusOK)
+	request("GET", "/api/api_keys", "", managerKey.Secret, http.StatusForbidden)
+	request("POST", "/api/api_key", `{"name":"inherited-from-key","inherit_permissions":true}`, managerKey.Secret, http.StatusForbidden)
+	request("POST", "/api/api_key", `{"name":"escalated-from-key","inherit_permissions":false,"permissions":{"users":{"delete":true}}}`, managerKey.Secret, http.StatusForbidden)
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusOK)
 	request("PATCH", "/api/api_key/"+strconv.FormatInt(key.ID, 10), `{"note":"updated","status":"disabled"}`, login.Token, http.StatusOK)
 	rotated := request("POST", "/api/api_key/"+strconv.FormatInt(key.ID, 10)+"/revoke", "", login.Token, http.StatusOK)
