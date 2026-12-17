@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -82,10 +81,6 @@ func newAPIKey() (string, string, bool) {
 	return raw, hash, ok
 }
 
-func apiKeyJSON(db *sql.DB, ctx interface{ Done() <-chan struct{} }, id int64) ([]byte, error) {
-	return nil, errors.New("unreachable")
-}
-
 func (p *panel) apiKeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/api_key", p.protected(p.createAPIKey))
 	m.HandleFunc("GET /api/api_keys", p.protected(p.listAPIKeys))
@@ -146,7 +141,6 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
-	if !p.write { fail(w, http.StatusServiceUnavailable); return }
 	offset, limit := 0, 50
 	if r.URL.Query().Has("offset") {
 		n, err := strconv.Atoi(r.URL.Query().Get("offset")); if err != nil || n < 0 { fail(w, 422); return }; offset = n
@@ -258,4 +252,3 @@ func (p *panel) bulkDeleteAPIKeys(w http.ResponseWriter,r *http.Request) {
 	reply(w,200,object{"api_keys":names,"count":len(names)})
 }
 
-var _ = fmt.Sprintf
