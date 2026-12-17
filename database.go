@@ -72,7 +72,12 @@ func connectPanel(dsn string, write bool) (*panel, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &panel{db, make(chan struct{}, 4), write}
+	subPath, err := subscriptionPath()
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	p := &panel{subPath: subPath, db: db, slots: make(chan struct{}, 4), write: write}
 	if _, err = p.key(); err != nil {
 		db.Close()
 		return nil, err

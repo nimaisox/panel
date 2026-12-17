@@ -175,6 +175,8 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			}
 			w.WriteHeader(204)
 			return
+		case "revoke":
+			_, err = tx.Exec(`UPDATE users AS u SET sub_revoked_at=to_timestamp(`+tokenEpoch+`)+interval '1 millisecond',proxy_settings=$1 WHERE id=$2`, credentials(), id)
 		case "reset":
 			if _, err = tx.Exec("INSERT INTO user_usage_logs(user_id,used_traffic_at_reset,reset_at) SELECT id,used_traffic,CURRENT_TIMESTAMP FROM users WHERE id=$1", id); err == nil {
 				_, err = tx.Exec("UPDATE users SET used_traffic=0,status=CASE WHEN status='limited' THEN 'active' ELSE status END WHERE id=$1", id)
@@ -278,7 +280,7 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			fail(w, 503)
 			return
 		}
-		v, err := userObject(tx.QueryRow(userQuery+" WHERE u.id=$1", id), key)
+		v, err := p.userObject(tx.QueryRow(userQuery+" WHERE u.id=$1", id), key)
 		if err != nil || tx.Commit() != nil {
 			fail(w, 503)
 			return

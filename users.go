@@ -2,24 +2,46 @@ package main
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
+func subscriptionPath() (string, error) {
+	path := os.Getenv("XRAY_SUBSCRIPTION_PATH")
+	if path == "" {
+		path = os.Getenv("SUBSCRIPTION_PATH")
+	}
+	if path == "" {
+		path = "sub"
+	}
+	path = strings.Trim(path, "/")
+	if !fs.ValidPath(path) || path == "." || strings.ContainsAny(path, "{}%?# \t\n") || strings.Split(path, "/")[0] == "api" {
+		return "", errors.New("invalid subscription path")
+	}
+	return "/" + path + "/", nil
+}
+
 func (p *panel) userRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/user/{uid}/subscription/{format}", p.protected(func(w http.ResponseWriter, r *http.Request) { p.download(w, r, r.PathValue("uid"), 0) }))
 	m.HandleFunc("GET /api/users", p.protected(p.users))
-	m.HandleFunc("GET /sub/{token}/info", p.info)
+	for _, suffix := range []string{"{token}", "{token}/{$}", "{token}/{format}"} {
+		route := "GET " + p.subPath + suffix
+		m.HandleFunc(route, p.subscription)
+	}
 	for _, path := range []string{"/api/user/{username}", "/api/user/by-username/{username}", "/api/user/by-id/{uid}"} {
 		m.HandleFunc("GET "+path, p.protected(p.users))
 		if p.write {
-			for _, op := range []struct{ method, suffix, action string }{{"PUT", "", "update"}, {"DELETE", "", "delete"}, {"PUT", "/disabled", "disabled"}, {"POST", "/reset", "reset"}} {
+			for _, op := range []struct{ method, suffix, action string }{{"PUT", "", "update"}, {"DELETE", "", "delete"}, {"PUT", "/disabled", "disabled"}, {"POST", "/reset", "reset"}, {"POST", "/revoke_sub", "revoke"}} {
 				if op.action == "disabled" && path == "/api/user/{username}" {
 					m.HandleFunc("PUT /api/user/{username}/{rest...}", p.protected(func(w http.ResponseWriter, r *http.Request) {
 						if r.PathValue("rest") != "disabled" {
@@ -42,12 +64,20 @@ func (p *panel) userRoutes(m *http.ServeMux) {
 	}
 }
 
+// v3 timestamps are whole seconds. A new token must sort after the most
+// recent revocation even when multiple rotations happen within one second.
+const tokenEpoch = `greatest(ceil(extract(epoch from statement_timestamp()))::bigint,
+ floor(extract(epoch from u.sub_revoked_at))::bigint+1)`
+const validSubscription = `u.id=$1 AND (u.sub_revoked_at IS NULL OR u.sub_revoked_at<to_timestamp($2))
+ AND u.created_at<=to_timestamp($2) AND $2<=` + tokenEpoch
+
 const userQuery = `SELECT u.id,u.username,u.status,u.used_traffic,u.data_limit,u.data_limit_reset_strategy,u.note,
  to_char(u.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),to_char(u.edit_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
  to_char(u.online_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),to_char(u.expire AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
  u.proxy_settings,a.id,a.username,u.hwid_limit,
+ coalesce(nullif(a.sub_domain,''),(SELECT subscription->>'url_prefix' FROM settings ORDER BY id LIMIT 1),''),
  (SELECT coalesce(json_agg(groups_id),'[]') FROM users_groups_association WHERE user_id=u.id),
- coalesce((SELECT sum(used_traffic_at_reset) FROM user_usage_logs WHERE user_id=u.id),0)
+ coalesce((SELECT sum(used_traffic_at_reset) FROM user_usage_logs WHERE user_id=u.id),0),` + tokenEpoch + `
  FROM users u LEFT JOIN admins a ON u.admin_id=a.id`
 
 func sign(key []byte, data string) string {
@@ -58,18 +88,23 @@ func sign(key []byte, data string) string {
 
 type scanner interface{ Scan(...any) error }
 
-func userObject(row scanner, key []byte) (object, error) {
-	var id, used, old int64
-	var username, status, strategy string
+func (p *panel) userObject(row scanner, key []byte) (object, error) {
+	var id, used, old, issued int64
+	var username, status, strategy, prefix string
 	var limit, aid, hwid *int64
 	var note, created, edited, online, expire, admin *string
 	var proxy, groups []byte
-	err := row.Scan(&id, &username, &status, &used, &limit, &strategy, &note, &created, &edited, &online, &expire, &proxy, &aid, &admin, &hwid, &groups, &old)
+	err := row.Scan(&id, &username, &status, &used, &limit, &strategy, &note, &created, &edited, &online, &expire, &proxy, &aid, &admin, &hwid, &prefix, &groups, &old, &issued)
 	if err != nil {
 		return nil, err
 	}
-	data := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("v3,%d,%d", id, time.Now().Unix()+1)))
-	result := object{"id": id, "username": username, "status": status, "used_traffic": used, "lifetime_used_traffic": used + old, "data_limit": limit, "data_limit_reset_strategy": strategy, "note": note, "created_at": created, "edit_at": edited, "online_at": online, "expire": expire, "proxy_settings": json.RawMessage(proxy), "hwid_limit": hwid, "group_ids": json.RawMessage(groups), "subscription_url": "/sub/" + data + "." + sign(key, data), "admin": nil}
+	data := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("v3,%d,%d", id, issued)))
+	if strings.Contains(prefix, "*") {
+		var salt [8]byte
+		rand.Read(salt[:])
+		prefix = strings.ReplaceAll(prefix, "*", fmt.Sprintf("%x", salt))
+	}
+	result := object{"id": id, "username": username, "status": status, "used_traffic": used, "lifetime_used_traffic": used + old, "data_limit": limit, "data_limit_reset_strategy": strategy, "note": note, "created_at": created, "edit_at": edited, "online_at": online, "expire": expire, "proxy_settings": json.RawMessage(proxy), "hwid_limit": hwid, "group_ids": json.RawMessage(groups), "subscription_url": strings.TrimRight(prefix, "/") + p.subPath + data + "." + sign(key, data), "admin": nil}
 	if aid != nil {
 		result["admin"] = object{"id": aid, "username": admin}
 	}
@@ -91,7 +126,7 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path != "/api/users" {
 		f, arg := userFilter(r)
-		v, e := userObject(p.db.QueryRowContext(r.Context(), userQuery+" WHERE "+f, arg), key)
+		v, e := p.userObject(p.db.QueryRowContext(r.Context(), userQuery+" WHERE "+f, arg), key)
 		if e == sql.ErrNoRows {
 			fail(w, 404)
 			return
@@ -167,7 +202,7 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := []object{}
 	for rows.Next() {
-		v, e := userObject(rows, key)
+		v, e := p.userObject(rows, key)
 		if e != nil {
 			fail(w, 503)
 			return
@@ -181,7 +216,8 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, object{"total": total, "users": items})
 }
 
-func (p *panel) info(w http.ResponseWriter, r *http.Request) {
+func (p *panel) subscription(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	key, err := p.key()
 	payload, sig, ok := strings.Cut(r.PathValue("token"), ".")
 	if err != nil || !ok || !hmac.Equal([]byte(sig), []byte(sign(key, payload))) {
@@ -195,11 +231,15 @@ func (p *panel) info(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issued, e := strconv.ParseInt(parts[2], 10, 64)
-	if e != nil || issued > time.Now().Unix()+1 {
+	if e != nil || issued <= 0 || issued > 253402300799 {
 		fail(w, 404)
 		return
 	}
-	v, e := userObject(p.db.QueryRowContext(r.Context(), userQuery+` WHERE u.id=$1 AND (u.sub_revoked_at IS NULL OR u.sub_revoked_at<to_timestamp($2)) AND u.created_at<=to_timestamp($2)`, parts[1], issued), key)
+	if r.PathValue("format") != "info" {
+		p.download(w, r, parts[1], issued)
+		return
+	}
+	v, e := p.userObject(p.db.QueryRowContext(r.Context(), userQuery+" WHERE "+validSubscription, parts[1], issued), key)
 	if e != nil {
 		fail(w, 404)
 		return

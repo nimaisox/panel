@@ -17,9 +17,10 @@ import (
 
 type object = map[string]any
 type panel struct {
-	db    *sql.DB
-	slots chan struct{}
-	write bool
+	subPath string
+	db      *sql.DB
+	slots   chan struct{}
+	write   bool
 }
 type identity struct {
 	jwt.RegisteredClaims
@@ -132,6 +133,7 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 func (p *panel) routes(public http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	p.userRoutes(mux)
+	p.hostRoutes(mux)
 	p.catalog(mux)
 	mux.HandleFunc("POST /api/admin/token", p.login)
 	mux.HandleFunc("GET /api/admin", p.protected(p.profile))
