@@ -295,7 +295,11 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			}
 			code, limitErr := enforceUserRoleLimits(tx, adminID, action == "create", v.Limit, roleExpire, roleHWID, v.Groups, v.Groups != nil, v.Strategy, v.NextPlan)
 			if limitErr != nil {
-				if code == 503 { fail(w, http.StatusServiceUnavailable) } else { reply(w, code, object{"detail": limitErr.Error()}) }
+				if code == 503 {
+					fail(w, http.StatusServiceUnavailable)
+				} else {
+					reply(w, code, object{"detail": limitErr.Error()})
+				}
 				return
 			}
 			_, err = tx.Exec(`UPDATE users SET note=coalesce($1,note),status=coalesce($2,status),data_limit=nullif(coalesce($3,data_limit),0),expire=CASE WHEN $4 THEN $5 ELSE expire END WHERE id=$6`, v.Note, v.Status, v.Limit, v.Expire != nil, expiry, id)

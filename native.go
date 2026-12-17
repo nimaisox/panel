@@ -218,39 +218,61 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 
 func permissionScope(raw json.RawMessage) (int, bool) {
 	var scoped map[string]json.RawMessage
-	if json.Unmarshal(raw, &scoped) != nil || len(scoped) != 1 { return 0, false }
+	if json.Unmarshal(raw, &scoped) != nil || len(scoped) != 1 {
+		return 0, false
+	}
 	var scope int
-	if json.Unmarshal(scoped["scope"], &scope) != nil || scope < 0 || scope > 2 { return 0, false }
+	if json.Unmarshal(scoped["scope"], &scope) != nil || scope < 0 || scope > 2 {
+		return 0, false
+	}
 	return scope, true
 }
 
 // Custom keys are intersected with the current role on every request.
 func intersectAPIKeyPermissions(requestedRaw, ceilingRaw []byte) ([]byte, bool) {
 	var requested, ceiling map[string]map[string]json.RawMessage
-	if json.Unmarshal(requestedRaw, &requested) != nil || json.Unmarshal(ceilingRaw, &ceiling) != nil { return nil, false }
+	if json.Unmarshal(requestedRaw, &requested) != nil || json.Unmarshal(ceilingRaw, &ceiling) != nil {
+		return nil, false
+	}
 	effective := make(map[string]map[string]any)
 	for resource, actions := range requested {
 		for action, value := range actions {
-			if len(value) == 0 || string(value) == "null" { continue }
+			if len(value) == 0 || string(value) == "null" {
+				continue
+			}
 			granted, exists := ceiling[resource][action]
-			if !exists || len(granted) == 0 || string(granted) == "null" { continue }
+			if !exists || len(granted) == 0 || string(granted) == "null" {
+				continue
+			}
 			var wantBool, haveBool bool
 			wantIsBool := json.Unmarshal(value, &wantBool) == nil
 			haveIsBool := json.Unmarshal(granted, &haveBool) == nil
-			if wantIsBool && !wantBool || haveIsBool && !haveBool { continue }
+			if wantIsBool && !wantBool || haveIsBool && !haveBool {
+				continue
+			}
 			wantScope, wantScoped := permissionScope(value)
 			haveScope, haveScoped := permissionScope(granted)
 			if wantIsBool && haveIsBool {
 				if wantBool && haveBool {
-					if effective[resource] == nil { effective[resource] = map[string]any{} }
+					if effective[resource] == nil {
+						effective[resource] = map[string]any{}
+					}
 					effective[resource][action] = true
 				}
 				continue
 			}
-			if wantIsBool && wantBool { wantScope, wantScoped = 2, true }
-			if haveIsBool && haveBool { haveScope, haveScoped = 2, true }
-			if !wantScoped || !haveScoped { continue }
-			if effective[resource] == nil { effective[resource] = map[string]any{} }
+			if wantIsBool && wantBool {
+				wantScope, wantScoped = 2, true
+			}
+			if haveIsBool && haveBool {
+				haveScope, haveScoped = 2, true
+			}
+			if !wantScoped || !haveScoped {
+				continue
+			}
+			if effective[resource] == nil {
+				effective[resource] = map[string]any{}
+			}
 			effective[resource][action] = map[string]int{"scope": min(wantScope, haveScope)}
 		}
 	}
