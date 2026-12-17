@@ -62,3 +62,54 @@ VALUES
 		}
 	}
 }
+
+
+func TestOnHoldTimeoutDisableAndDelete(t *testing.T) {
+	for _, action := range []string{"disable", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			dsn := testDB(t)
+			if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {
+				t.Fatal(err)
+			}
+			p, err := connectPanel(dsn, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.db.Close()
+			if err := p.enableSync(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.db.Exec(`UPDATE settings SET general=jsonb_set(general::jsonb,'{on_hold_timeout_action}',to_jsonb($1::text))`, action); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.db.Exec(`INSERT INTO users(username,status,used_traffic,on_hold_timeout)
+ VALUES ('timed-out','on_hold',0,now()-interval '1 minute'),
+ ('came-online','on_hold',0,now()-interval '1 minute')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.db.Exec(`UPDATE users SET online_at=now() WHERE username='came-online'`); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := p.activateUsers(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.processOnHoldTimeouts(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var status string
+			err = p.db.QueryRow(`SELECT status::text FROM users WHERE username='timed-out'`).Scan(&status)
+			if action == "delete" {
+				if err != sql.ErrNoRows {
+					t.Fatalf("expected timed-out user to be deleted, got %v (%s)", err, status)
+				}
+			} else if err != nil || status != "disabled" {
+				t.Fatalf("expected disabled user, got %q (%v)", status, err)
+			}
+			if err := p.db.QueryRow(`SELECT status::text FROM users WHERE username='came-online'`).Scan(&status); err != nil || status != "active" {
+				t.Fatalf("online user should activate, got %q (%v)", status, err)
+			}
+		})
+	}
+}
