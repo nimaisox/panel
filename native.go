@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
