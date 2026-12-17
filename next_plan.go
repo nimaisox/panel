@@ -153,7 +153,7 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET proxy_settings=jsonb_set(
  coalesce(proxy_settings::jsonb,'{}'::jsonb),'{shadowsocks}',
  coalesce(proxy_settings::jsonb->'shadowsocks','{}'::jsonb) ||
- jsonb_build_object('method',coalesce(nullif($1->>'method',''),'chacha20-ietf-poly1305')),true)::json
+ jsonb_build_object('method',coalesce(nullif(($1::jsonb)->>'method',''),'chacha20-ietf-poly1305')),true)::json
  WHERE id=$2`, extraSettings, userID); err != nil {
 			return err
 		}
