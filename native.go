@@ -120,8 +120,8 @@ func apiKeyHash(raw string) (string, bool) {
 	return "v1$" + lookup + "$sha256$" + hex.EncodeToString(digest[:]), true
 }
 
-// API keys are restricted to owner accounts until scoped data access is
-// implemented. Custom key permissions are enforced per endpoint below.
+// API keys inherit the owning admin's role or use a bounded custom permission
+// set. Non-owner key management is restricted to keys owned by that admin.
 func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw string) bool {
 	if !p.write {
 		fail(w, 503)
