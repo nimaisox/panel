@@ -332,7 +332,10 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 			ownRoute = true
 		case (r.Method == http.MethodPut || r.Method == http.MethodDelete) &&
 			(pattern == "PUT /api/user/{username}" || pattern == "DELETE /api/user/{username}" ||
-				pattern == "PUT /api/user/{username}/{rest...}"):
+				pattern == "PUT /api/user/{username}/{rest...}" ||
+				pattern == "PUT /api/user/by-username/{username}" || pattern == "DELETE /api/user/by-username/{username}" ||
+				pattern == "PUT /api/user/by-id/{uid}" || pattern == "DELETE /api/user/by-id/{uid}" ||
+				pattern == "PUT /api/user/by-username/{username}/disabled" || pattern == "PUT /api/user/by-id/{uid}/disabled"):
 			ownRoute = true
 		case r.Method == http.MethodPost &&
 			(pattern == "POST /api/user/{username}/reset" || pattern == "POST /api/user/{username}/revoke_sub" ||

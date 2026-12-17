@@ -234,6 +234,13 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 		{"allowed simple read", "/api/users/simple", "GET", `{"users":{"read_simple":true}}`, true},
 		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
 		{"allowed own scope with row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, true},
+		{"own scope by-id detail", "/api/user/by-id/42", "GET", `{"users":{"read":{"scope":1}}}`, true},
+		{"own scope by-username update", "/api/user/by-username/alice", "PUT", `{"users":{"update":{"scope":1}}}`, true},
+		{"own scope by-id delete", "/api/user/by-id/42", "DELETE", `{"users":{"delete":{"scope":1}}}`, true},
+		{"own scope by-id reset", "/api/user/by-id/42/reset", "POST", `{"users":{"reset_usage":{"scope":1}}}`, true},
+		{"own scope by-id revoke", "/api/user/by-id/42/revoke_sub", "POST", `{"users":{"revoke_sub":{"scope":1}}}`, true},
+		{"own scope disabled by-id", "/api/user/by-id/42/disabled", "PUT", `{"users":{"update":{"scope":1}}}`, true},
+		{"own scope unsupported group route denied", "/api/groups", "GET", `{"groups":{"read":{"scope":1}}}`, false},
 		{"allowed all scope", "/api/users", "GET", `{"users":{"read":{"scope":2}}}`, true},
 		{"invalid scope denied", "/api/users", "GET", `{"users":{"read":{"scope":3}}}`, false},
 		{"unknown scope field denied", "/api/users", "GET", `{"users":{"read":{"scope":2,"extra":true}}}`, false},
@@ -243,9 +250,16 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
-			if tc.name == "allowed own scope with row filtering" {
-				r.Pattern = "GET /api/users"
+			patterns := map[string]string{
+				"allowed own scope with row filtering": "GET /api/users",
+				"own scope by-id detail": "GET /api/user/by-id/{uid}",
+				"own scope by-username update": "PUT /api/user/by-username/{username}",
+				"own scope by-id delete": "DELETE /api/user/by-id/{uid}",
+				"own scope by-id reset": "POST /api/user/by-id/{uid}/reset",
+				"own scope by-id revoke": "POST /api/user/by-id/{uid}/revoke_sub",
+				"own scope disabled by-id": "PUT /api/user/by-id/{uid}/disabled",
 			}
+			r.Pattern = patterns[tc.name]
 			if got := apiKeyAllows(r, []byte(tc.permissions)); got != tc.want {
 				t.Fatalf("apiKeyAllows()=%v want %v", got, tc.want)
 			}
