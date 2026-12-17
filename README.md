@@ -1,239 +1,162 @@
-<p align="center">
-  <a href="https://github.com/PasarGuard/panel" target="_blank" rel="noopener noreferrer">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://github.com/PasarGuard/PasarGuard.github.io/raw/main/public/logos/PasarGuard-white-logo.png">
-      <img width="160" height="160" src="https://github.com/PasarGuard/PasarGuard.github.io/raw/main/public/logos/PasarGuard-black-logo.png">
-    </picture>
-  </a>
-</p>
+# PasarGuard
 
-<h1 align="center">🛡️ PasarGuard</h1>
+PasarGuard is a proxy-management panel with a web dashboard, an HTTP API, PostgreSQL-backed account management, and optional gRPC synchronization with supported Xray nodes.
 
-<p align="center">
-    <strong>Unified & Censorship-Resistant Proxy Management Solution</strong>
-</p>
+> **Go migration status:** This branch contains an ongoing Go backend migration. It is not yet a drop-in replacement for every feature in the existing Python application. Review the supported functionality and operational limitations below before using it in production.
 
----
+## Project scope
 
-<br/>
-<p align="center">
-    <a href="https://github.com/PasarGuard/panel/actions/workflows/build.yml" target="_blank">
-        <img src="https://img.shields.io/github/actions/workflow/status/PasarGuard/panel/build.yml?style=flat-square" />
-    </a>
-    <a href="https://hub.docker.com/r/PasarGuard/panel" target="_blank">
-        <img src="https://img.shields.io/docker/pulls/pasarguard/panel?style=flat-square&logo=docker" />
-    </a>
-    <a href="https://github.com/PasarGuard/panel/blob/main/LICENSE" target="_blank">
-        <img src="https://img.shields.io/github/license/PasarGuard/panel?style=flat-square" />
-    </a>
-    <a href="https://t.me/Pasar_Guard" target="_blank">
-        <img src="https://img.shields.io/badge/telegram-group-blue?style=flat-square&logo=telegram" />
-    </a>
-    <a href="https://github.com/PasarGuard/panel" target="_blank">
-        <img src="https://img.shields.io/github/stars/PasarGuard/panel?style=social" />
-    </a>
-</p>
+The Go migration is intentionally focused on the panel backend and its PostgreSQL data store.
 
-<p align="center">
- <a href="./README-fa.md">
- 🇮🇷 فارسی
- </a>
-  /
-  <a href="./README-zh-cn.md">
- 🇨🇳 简体中文
- </a>
-   /
-  <a href="./README-ru.md">
- 🇷🇺 Русский
- </a>
-</p>
+- **Database:** PostgreSQL only. SQLite, MySQL, MariaDB, and TimescaleDB are not supported by this Go backend.
+- **WireGuard:** Not implemented as a Go panel feature and not part of this migration.
+- **Telegram:** No Telegram bot, Telegram commands, or Telegram notifications are included.
+- **Node communication:** Optional direct gRPC over TLS for supported Xray nodes. REST-based node delivery is not implemented in this Go migration.
 
-<p align="center">
-  <a href="https://github.com/PasarGuard/panel" target="_blank" rel="noopener noreferrer" >
-    <img src="https://github.com/PasarGuard/PasarGuard.github.io/raw/main/public/logos/screenshot.png" alt="PasarGuard screenshots" width="600" height="auto">
-  </a>
-</p>
+The existing database schema may retain legacy columns and tables for compatibility with existing PasarGuard data. Their presence does not mean that the corresponding feature is implemented in the Go backend.
 
-## 📋 Table of Contents
+## Current capabilities
 
-> **Quick Navigation** - Jump to any section below
+The migration currently includes:
 
--   [📖 Overview](#-overview)
-    -   [🤔 Why using PasarGuard?](#-why-using-pasarguard)
-        -   [✨ Features](#-features)
--   [🚀 Installation guide](#-installation-guide)
--   [📚 Documentation](#-documentation)
--   [💖 Donation](#-donation)
+- A Go HTTP server and the compiled web dashboard.
+- PostgreSQL connection handling and an embedded initial schema.
+- Owner initialization and JWT-based owner authentication.
+- User, group, host, subscription, and system API functionality implemented in this branch.
+- Read-only operation by default, with explicit write-mode opt-in.
+- Optional gRPC node registration, synchronization, and traffic accounting for supported Xray nodes.
+- User expiry, traffic-limit processing, usage history, and queued next-plan activation, including User Template activation.
+- Automated Go formatting, static analysis, and PostgreSQL-backed tests.
 
----
+This list describes the current migration work, not feature parity with the Python application. Some endpoints and workflows remain incomplete.
 
-# 📖 Overview
+## Requirements
 
-> **What is PasarGuard?**
+- Go **1.25.5** or newer.
+- PostgreSQL **17** is used by the migration CI tests. A compatible supported PostgreSQL server is required at runtime.
+- Bun, if you want to build the dashboard locally.
+- Docker, if you prefer the container image.
 
-PasarGuard is a powerful proxy management tool that offers an intuitive and efficient interface for handling hundreds of proxy accounts. Built with Python and React.js it combines performance, scalability, and ease of use to simplify large-scale proxy management. It supports both [Xray-core](https://github.com/XTLS/Xray-core) and [WireGuard](https://www.wireguard.com/) for maximum performance.
+## Configuration
 
----
-
-## 🤔 Why using PasarGuard?
-
-> **Simple, Powerful, Reliable**
-
-PasarGuard is a user-friendly, feature-rich, and reliable proxy management tool. It allows you to create and manage multiple proxies for your users without the need for complex configuration. With its built-in web interface, you can easily monitor activity, modify settings, and control user access limits — all from one convenient dashboard.
-
----
-
-### ✨ Features
-
-<div align="left">
-
-**🌐 Web Interface & API**
-- Built-in **Web UI** dashboard
-- Fully **REST API** backend
-- **Multi-Node** support for infrastructure distribution
-
-**🔐 Protocols & Security**
-- Supports **Vmess**, **VLESS**, **Trojan**, **Shadowsocks**, **WireGuard** and **Hysteria2**
-- **TLS** and **REALITY** support
-- **Multi-protocol** for a single user
-
-**👥 User Management**
-- **Multi-user** on a single inbound
-- **Multi-inbound** on a **single port** (fallbacks support)
-- **Traffic** and **expiry date** limitations
-- **Periodic** traffic limit (daily, weekly, etc.)
-- **HWID/device limits** for hardware-bound access control
-
-**🔗 Subscriptions & Sharing**
-- **Subscription link** compatible with **V2ray**, **Clash** and **ClashMeta**
-- Automated **Share link** and **QRcode** generator
-- System monitoring and **traffic statistics**
-
-**🛠️ Tools & Customization**
-- Customizable xray configuration
-- Integrated **Telegram Bot**
-- **Command Line Interface (CLI)**
-- **Multi-language** support
-- **Multi-admin** support with **RBAC** for granular permissions and scoped access
-
-</div>
-
----
-
-# 🚀 Installation guide
-
-> **Quick Start** - Get PasarGuard running in minutes
-
-### For a quick setup, use the following commands based on your preferred database.
-
----
-
-**TimescaleDB (Recommended):**
-```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database timescaledb
-```
-
-**SQLite:**
-```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install
-```
-
-**MySQL:**
-```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database mysql
-```
-
-**MariaDB:**
-```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database mariadb
-```
-
-**PostgreSQL:**
-```bash
-sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database postgresql
-```
-
-### 📋 After installation:
-
-<div align="left">
-
-**📋 Watch the logs** (press `Ctrl+C` to stop)
-
-**📁 Files are located at** `/opt/pasarguard`
-
-**⚙️ Config file:** `/opt/pasarguard/.env` (see [Configuration](#-configuration) for details)
-
-**💾 Data files:** `/var/lib/pasarguard`
-
-**🔒 Important:** Dashboard requires SSL certificate for security
-- Get SSL certificate: [Guide](https://docs.pasarguard.org/en/examples/issue-ssl-certificate)
-- Access: `https://YOUR_DOMAIN:8000/dashboard/`
-
-**🔗 For testing without domain:** Use SSH port forwarding (see below)
-
-</div>
-
----
+Set `DATABASE_URL` to a PostgreSQL connection string:
 
 ```bash
-ssh -L 8000:localhost:8000 user@serverip
+export DATABASE_URL='postgresql://panel:YOUR_PASSWORD@127.0.0.1:5432/panel?sslmode=disable'
 ```
 
-Then access: `http://localhost:8000/dashboard/`
+Use a properly secured PostgreSQL connection in production. URL-encode special characters in the username or password.
 
-> ⚠️ **Testing only** - You'll lose access when you close the SSH terminal.
+The Go backend accepts PostgreSQL URLs beginning with `postgres://` or `postgresql://`. It does not open SQLite files or connect to MySQL-compatible databases.
 
-### 🔧 Next Steps:
+## Initialize a new database
+
+Create an empty PostgreSQL database and a database role with the required permissions. Build the backend and initialize the owner account:
 
 ```bash
-# Generate a one-time setup key for owner account setup
-pasarguard cli generate-temp-key
+go build -o panel-go .
 
-# Use the key on the dashboard login page to create the owner account
-
-# Get help
-pasarguard --help
+read -rs -p 'Owner password: ' PANEL_OWNER_PASSWORD
+export PANEL_OWNER_PASSWORD
+./panel-go -init-owner owner
+unset PANEL_OWNER_PASSWORD
 ```
 
+The owner password must be between 12 and 72 bytes. Run `-init-owner` only once against a new, empty database. The command creates the initial schema, JWT signing key, and owner account.
 
+Do not run initialization against a database containing existing application data.
 
-# 📚 Documentation
+## Build and run
 
-<div align="left">
+Build the dashboard:
 
-**📖 Official Documentation** - Complete guides available in:
+```bash
+cd dashboard
+bun install --frozen-lockfile
+VITE_BASE_API=/ bun run build
+cd ..
+```
 
-🇺🇸 **[English](https://docs.pasarguard.org/en)**
+Start the panel in its default read-only mode:
 
-🇮🇷 **[فارسی](https://docs.pasarguard.org/fa)**
+```bash
+./panel-go -listen 127.0.0.1:8080 -dashboard dashboard/build
+```
 
-🇷🇺 **[Русский](https://docs.pasarguard.org/ru)**
+The dashboard is available at `/dashboard/`; the health endpoint is `/health`.
 
-🇨🇳 **[简体中文](https://docs.pasarguard.org/zh-cn)**
+### Write mode
 
-</div>
+The server is read-only unless explicitly started with `-write`:
 
-> **Contributing:** Help improve documentation on [GitHub](https://github.com/PasarGuard/PasarGuard.github.io)
+```bash
+./panel-go -listen 127.0.0.1:8080 -dashboard dashboard/build -write
+```
 
----
+### Optional Xray node synchronization
 
-# 💖 Donation
+For supported gRPC Xray nodes, enable node synchronization explicitly:
 
-<div align="left">
+```bash
+./panel-go -listen 127.0.0.1:8080 -dashboard dashboard/build -write -sync-nodes
+```
 
-> **Support PasarGuard Development**
+Traffic accounting can be enabled with `-collect-usage` as well:
 
-If PasarGuard helps you, consider supporting its development:
+```bash
+./panel-go -listen 127.0.0.1:8080 -dashboard dashboard/build -write -sync-nodes -collect-usage
+```
 
-[![Donate](https://img.shields.io/badge/Donate-Support%20Us-green?style=for-the-badge)](https://donate.pasarguard.org)
+Before enabling traffic accounting, stop any other process that collects or resets the same node counters. Do not run the Go and Python node synchronizers against the same nodes at the same time. Only use full node synchronization on nodes whose complete user list is managed by this panel.
 
-**Thank you for your support!** 💖
+## Docker
 
-</div>
+Build the image:
 
----
+```bash
+docker build -t pasarguard-go .
+```
 
-<p align="center">
-  Made with ❤️ for Internet freedom
-</p>
+Run it with a reachable PostgreSQL database:
 
+```bash
+docker run --rm \
+  -p 127.0.0.1:8080:8080 \
+  -e DATABASE_URL='postgresql://panel:YOUR_PASSWORD@host.docker.internal:5432/panel?sslmode=disable' \
+  pasarguard-go
+```
+
+The image builds and serves the dashboard and listens on port `8080`. The database must be provisioned separately; the container does not start a database server or initialize an owner automatically.
+
+For Docker Compose, copy `.env.example` to `.env`, set `DATABASE_URL`, and review the published port before starting the service:
+
+```bash
+docker compose build
+docker compose up -d
+```
+
+Terminate TLS at a reverse proxy in front of the panel. Do not expose the plain HTTP listener directly to the public internet.
+
+## Tests and checks
+
+The Go migration workflow runs against PostgreSQL 17 and checks formatting, static analysis, and tests with the race detector:
+
+```bash
+gofmt -w .
+go vet ./...
+PANEL_TEST_DSN='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' go test -race -count=1 ./...
+```
+
+A PostgreSQL server must be available for the test command. The GitHub Actions workflow provisions one automatically.
+
+## Operational notes
+
+- This migration branch is separate from the default branch.
+- Back up PostgreSQL before testing against any database containing important data.
+- Start in read-only mode and validate the API and dashboard before enabling writes or node synchronization.
+- The Go backend does not run the Python application, Telegram bot, or WireGuard service.
+- Do not assume complete API or feature parity until the remaining migration work and regression tests are finished.
+
+## License
+
+See [LICENSE](LICENSE).
