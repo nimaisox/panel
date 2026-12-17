@@ -26,6 +26,7 @@ func subscriptionReadRoute(r *http.Request) bool {
 }
 
 func (p *panel) subscriptionUpdateRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/users/sub_update/chart", p.protected(p.subscriptionUpdateChart))
 	m.HandleFunc("GET /api/user/by-id/{id}/sub_update", p.protected(p.userSubscriptionUpdates))
 	m.HandleFunc("GET /api/user/by-username/{username}/sub_update", p.protected(p.userSubscriptionUpdates))
 }

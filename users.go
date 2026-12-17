@@ -199,12 +199,7 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 	canReadHWIDs := r.PathValue("isOwner") == "true"
 	if !canReadHWIDs {
 		raw, ok := p.effectiveAdminPermissions(r)
-		var grants map[string]map[string]json.RawMessage
-		if ok && json.Unmarshal(raw, &grants) == nil {
-			grant := grants["hwids"]["read"]
-			scope, scoped := permissionScope(grant)
-			canReadHWIDs = string(grant) == "true" || (scoped && scope > 0)
-		}
+		canReadHWIDs = ok && hasRoleGrant(raw, "hwids", "read")
 	}
 	order := []string{}
 	for _, s := range q["sort"] {

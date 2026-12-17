@@ -474,7 +474,7 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		pattern := r.Pattern
 		ownRoute := false
 		switch {
-		case r.Method == http.MethodGet && (pattern == "GET /api/users" || pattern == "GET /api/users/simple" ||
+		case r.Method == http.MethodGet && (pattern == "GET /api/users" || pattern == "GET /api/users/simple" || pattern == "GET /api/users/sub_update/chart" ||
 			pattern == "GET /api/user/{username}" || pattern == "GET /api/user/by-username/{username}" ||
 			pattern == "GET /api/user/by-id/{uid}" || pattern == "GET /api/user/{username}/{rest}" ||
 			pattern == "GET /api/user/by-username/{username}/usage" || pattern == "GET /api/user/by-id/{id}/usage" || subscriptionReadRoute(r)):
