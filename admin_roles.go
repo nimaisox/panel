@@ -100,6 +100,10 @@ func (p *panel) adminRoleRoutes(m *http.ServeMux) {
 }
 
 func (p *panel) createRole(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -145,6 +149,10 @@ func (p *panel) createRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) modifyRole(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -229,6 +237,10 @@ func nullableJSON(raw json.RawMessage) any {
 }
 
 func (p *panel) deleteRole(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
