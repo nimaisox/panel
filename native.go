@@ -204,8 +204,10 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 	path := r.URL.Path
 	resource := ""
 	switch {
-	case path == "/api/admin":
+	case path == "/api/admin" && r.Method == http.MethodGet:
 		return apiPermission{}, false
+	case path == "/api/admin":
+		resource = "admins"
 	case strings.HasPrefix(path, "/api/users"), strings.HasPrefix(path, "/api/user/"), path == "/api/user":
 		resource = "users"
 	case strings.HasPrefix(path, "/api/admins"), strings.HasPrefix(path, "/api/admin/"):
