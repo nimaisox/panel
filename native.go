@@ -246,7 +246,14 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 		action = "reset_usage"
 	}
 	if strings.Contains(path, "revoke") {
-		action = "revoke_sub"
+		if resource == "api_keys" {
+			action = "delete"
+		} else {
+			action = "revoke_sub"
+		}
+	}
+	if strings.Contains(path, "/bulk/delete") {
+		action = "delete"
 	}
 	if strings.Contains(path, "active_next") {
 		action = "activate_next_plan"
@@ -345,6 +352,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	p.hostRoutes(mux)
 	p.nodeRoutes(mux)
 	p.adminRoleRoutes(mux)
+	p.apiKeyRoutes(mux)
 	p.catalog(mux)
 	mux.HandleFunc("POST /api/admin/token", p.login)
 	mux.HandleFunc("GET /api/admin", p.protected(p.profile))
