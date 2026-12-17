@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -153,6 +154,14 @@ func (p *panel) modifyRole(w http.ResponseWriter, r *http.Request) {
 	if input.Name != "" && (len(input.Name) > 64 || strings.TrimSpace(input.Name) != input.Name) {
 		fail(w, http.StatusUnprocessableEntity)
 		return
+	}
+	for _, rawField := range []json.RawMessage{input.Permissions, input.Limits, input.Features, input.Access, input.HWID} {
+		if len(rawField) > 0 {
+			if _, ok := roleJSON(rawField, "{}"); !ok {
+				fail(w, http.StatusUnprocessableEntity)
+				return
+			}
+		}
 	}
 	var raw []byte
 	err = p.db.QueryRowContext(r.Context(), `UPDATE admin_roles SET
