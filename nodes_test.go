@@ -180,6 +180,9 @@ func TestNodeDelivery(t *testing.T) {
 	if _, err := p.db.ExecContext(t.Context(), "DELETE FROM panel_node_changes WHERE node_id=1 AND user_id=(SELECT id FROM users WHERE username='quota-reset-user')"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := p.db.ExecContext(t.Context(), "UPDATE nodes SET data_limit=0 WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := p.db.ExecContext(t.Context(), "DELETE FROM users WHERE username='quota-reset-user'"); err != nil {
 		t.Fatal(err)
 	}
