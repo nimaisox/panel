@@ -444,8 +444,13 @@ func (p *panel) getAPIKey(w http.ResponseWriter, r *http.Request) {
 	query := "SELECT " + apiKeyResponseSQL + " FROM api_keys k WHERE k.id=$1"
 	args := []any{id}
 	if r.PathValue("isOwner") != "true" {
+		ownerID, parseErr := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
+		if parseErr != nil || ownerID <= 0 {
+			fail(w, http.StatusUnauthorized)
+			return
+		}
 		query += " AND k.admin_id=$2"
-		args = append(args, r.PathValue("ownerID"))
+		args = append(args, ownerID)
 	}
 	err = p.db.QueryRowContext(r.Context(), query, args...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -693,7 +698,7 @@ func (p *panel) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	args := []any{id}
 	if r.PathValue("isOwner") != "true" {
 		query += " AND admin_id=$2"
-		args = append(args, r.PathValue("ownerID"))
+		args = append(args, mustAdminID(r))
 	}
 	res, err := p.db.ExecContext(r.Context(), query, args...)
 	if err != nil {
@@ -746,7 +751,7 @@ func (p *panel) bulkDeleteAPIKeys(w http.ResponseWriter, r *http.Request) {
 		args := []any{id}
 		if r.PathValue("isOwner") != "true" {
 			query += " AND admin_id=$2"
-			args = append(args, r.PathValue("ownerID"))
+			args = append(args, mustAdminID(r))
 		}
 		err = tx.QueryRowContext(r.Context(), query+" RETURNING name", args...).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
