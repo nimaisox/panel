@@ -2,12 +2,13 @@ package main
 
 import (
 	"encoding/json"
-	"golang.org/x/crypto/bcrypt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestStandalone(t *testing.T) {
@@ -313,40 +314,60 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte("example"), bcrypt.MinCost)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	db, err := database(dsn, true)
-	if err != nil { t.Fatal(err) }
-	if _, err = db.Exec("UPDATE admins SET hashed_password=$1", string(hash)); err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE admins SET hashed_password=$1", string(hash)); err != nil {
+		t.Fatal(err)
+	}
 	db.Close()
 	p, err := connectPanel(dsn, true)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer p.db.Close()
 	h := p.routes(handler(nil, "/dashboard/"))
 	loginReq := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=keyowner&password=example"))
 	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	loginRes := httptest.NewRecorder()
 	h.ServeHTTP(loginRes, loginReq)
-	if loginRes.Code != http.StatusOK { t.Fatalf("login got %d: %s", loginRes.Code, loginRes.Body.String()) }
+	if loginRes.Code != http.StatusOK {
+		t.Fatalf("login got %d: %s", loginRes.Code, loginRes.Body.String())
+	}
 	var login struct { Token string `json:"access_token"` }
-	if err := json.Unmarshal(loginRes.Body.Bytes(), &login); err != nil || login.Token == "" { t.Fatal("missing token") }
+	if err := json.Unmarshal(loginRes.Body.Bytes(), &login); err != nil || login.Token == "" {
+		t.Fatal("missing token")
+	}
 	request := func(method,path,body,token string,want int) string {
 		t.Helper()
 		r:=httptest.NewRequest(method,path,strings.NewReader(body))
 		r.Header.Set("Content-Type","application/json")
-		if token!="" { r.Header.Set("Authorization","Bearer "+token) }
+		if token!="" {
+			r.Header.Set("Authorization","Bearer "+token)
+		}
 		w:=httptest.NewRecorder();h.ServeHTTP(w,r)
-		if w.Code!=want { t.Fatalf("%s %s got %d want %d: %s",method,path,w.Code,want,w.Body.String()) }
+		if w.Code!=want {
+			t.Fatalf("%s %s got %d want %d: %s",method,path,w.Code,want,w.Body.String())
+		}
 		return w.Body.String()
 	}
 	created:=request("POST","/api/api_key",`{"name":"integration-key","inherit_permissions":false,"permissions":{"users":{"read_simple":true}},"max_requests":3}`,login.Token,http.StatusCreated)
 	var key struct { ID int64 `json:"id"`; Secret string `json:"api_key"`; Trimmed string `json:"api_key_trimmed"` }
-	if err:=json.Unmarshal([]byte(created),&key);err!=nil||key.ID<=0||!strings.HasPrefix(key.Secret,"pg_key_")||key.Trimmed=="" { t.Fatalf("bad create response: %s",created) }
+	if err:=json.Unmarshal([]byte(created),&key);err!=nil||key.ID<=0||!strings.HasPrefix(key.Secret,"pg_key_")||key.Trimmed=="" {
+		t.Fatalf("bad create response: %s",created)
+	}
 	request("GET","/api/api_keys","","",http.StatusUnauthorized)
 	request("GET","/api/api_keys","",login.Token,http.StatusOK)
 	request("GET","/api/api_key/"+strconv.FormatInt(key.ID,10),"",login.Token,http.StatusOK)
 	request("PATCH","/api/api_key/"+strconv.FormatInt(key.ID,10),`{"note":"updated","status":"disabled"}`,login.Token,http.StatusOK)
 	rotated:=request("POST","/api/api_key/"+strconv.FormatInt(key.ID,10)+"/revoke","",login.Token,http.StatusOK)
-	if !strings.Contains(rotated,`"api_key":"pg_key_`) { t.Fatalf("revoke did not return a new secret: %s",rotated) }
+	if !strings.Contains(rotated,`"api_key":"pg_key_`) {
+		t.Fatalf("revoke did not return a new secret: %s",rotated)
+	}
 	request("DELETE","/api/api_key/"+strconv.FormatInt(key.ID,10),"",login.Token,http.StatusNoContent)
 	request("GET","/api/api_key/"+strconv.FormatInt(key.ID,10),"",login.Token,http.StatusNotFound)
 }
