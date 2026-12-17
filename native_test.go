@@ -205,11 +205,11 @@ func TestCustomAPIKeyPermissions(t *testing.T) {
 
 func TestAPIKeyPermissionEvaluation(t *testing.T) {
 	cases := []struct {
-		name string
-		path string
-		method string
+		name        string
+		path        string
+		method      string
 		permissions string
-		want bool
+		want        bool
 	}{
 		{"allowed simple read", "/api/users/simple", "GET", `{"users":{"read_simple":true}}`, true},
 		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
