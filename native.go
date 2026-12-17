@@ -188,7 +188,6 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	return true
 }
 
-
 type apiPermission struct {
 	Resource string
 	Action   string
