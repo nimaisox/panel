@@ -10,7 +10,7 @@ import (
 func (p *panel) expireUsers(ctx context.Context) error {
 	_, err := p.db.ExecContext(ctx, `WITH expired AS (
  UPDATE users SET status='expired',last_status_change=now()
- WHERE status IN ('active','on_hold','limited') AND expire<=now()
+ WHERE status='active' AND expire<=now()
  RETURNING id
  )
  INSERT INTO panel_node_changes(node_id,user_id)
@@ -27,8 +27,12 @@ func (p *panel) runExpiry(ctx context.Context) {
 		if err := p.activateUsers(ctx); err != nil && ctx.Err() == nil {
 			log.Print("cannot activate users")
 		}
+		// Expiration takes precedence when a user reaches both limits at once.
 		if err := p.expireUsers(ctx); err != nil && ctx.Err() == nil {
 			log.Print("cannot expire users")
+		}
+		if err := p.limitUsers(ctx); err != nil && ctx.Err() == nil {
+			log.Print("cannot limit users")
 		}
 		select {
 		case <-ctx.Done():
@@ -50,6 +54,22 @@ func (p *panel) activateUsers(ctx context.Context) error {
  )
  INSERT INTO panel_node_changes(node_id,user_id)
  SELECT n.id,u.id FROM nodes n CROSS JOIN activated u WHERE n.connection_type='grpc' ORDER BY n.id,u.id
+ ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision`)
+	return err
+}
+
+ 
+// Quota enforcement mirrors the Python review job. Expiration is processed first,
+// so a user whose time and traffic limits are both exhausted becomes expired.
+func (p *panel) limitUsers(ctx context.Context) error {
+	_, err := p.db.ExecContext(ctx, `WITH limited AS (
+ UPDATE users SET status='limited',last_status_change=now()
+ WHERE status='active' AND data_limit IS NOT NULL AND data_limit>0 AND used_traffic>=data_limit
+ RETURNING id
+ )
+ INSERT INTO panel_node_changes(node_id,user_id)
+ SELECT n.id,u.id FROM nodes n CROSS JOIN limited u
+ WHERE n.connection_type='grpc' ORDER BY n.id,u.id
  ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision`)
 	return err
 }
