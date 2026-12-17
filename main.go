@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -189,11 +190,22 @@ func main() {
 	srv := &http.Server{Addr: *listen, Handler: app, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if p.nodeSync {
-		done := make(chan struct{})
-		go func() { defer close(done); p.runSync(ctx) }()
-		defer func() { stop(); <-done }()
+
+	// User lifecycle processing is a panel feature, not a node transport feature.
+	// Keep expiry, quota enforcement, renewals and on-hold timeouts running in
+	// write mode even when this instance has no gRPC nodes.
+	var workers sync.WaitGroup
+	if p.write {
+		workers.Go(func() { p.runExpiry(ctx) })
 	}
+	if p.nodeSync {
+		workers.Go(func() { p.runSync(ctx) })
+	}
+	defer func() {
+		stop()
+		workers.Wait()
+	}()
+
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
