@@ -380,7 +380,6 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNotFound)
 }
 
-
 func TestValidateAPIKeyPermissions(t *testing.T) {
 	cases := []struct {
 		name        string
