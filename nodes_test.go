@@ -167,6 +167,15 @@ func TestNodeDelivery(t *testing.T) {
 	if call("GET", "/api/nodes?enabled=true", "", 200)["total"] != float64(2) {
 		t.Fatal("enabled node filter")
 	}
+	if call("GET", "/api/nodes?search=12345678", "", 200)["total"] != float64(1) {
+		t.Fatal("node API key search")
+	}
+	if _, err := p.db.ExecContext(t.Context(), "UPDATE nodes SET status='disabled' WHERE id=$1", secondID); err != nil {
+		t.Fatal(err)
+	}
+	if call("GET", "/api/nodes?enabled=true", "", 200)["total"] != float64(1) {
+		t.Fatal("disabled node should not be enabled")
+	}
 	call("GET", "/api/node/1", "", 200)
 	if call("GET", "/api/node/1/realtime_stats", "", 200)["cpu_usage"] != 25.5 {
 		t.Fatal("stats")
