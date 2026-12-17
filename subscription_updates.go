@@ -55,6 +55,10 @@ func (p *panel) userSubscriptionUpdates(w http.ResponseWriter, r *http.Request) 
 		}
 		field, value = "id", id
 	}
+	if err := p.flushSubscriptionUpdates(ctx); err != nil {
+		fail(w, 503)
+		return
+	}
 	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		fail(w, 503)

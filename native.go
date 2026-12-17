@@ -25,6 +25,7 @@ type panel struct {
 	write        bool
 	nodeSync     bool
 	collectUsage bool
+	subUpdates   subscriptionBuffer
 }
 type identity struct {
 	jwt.RegisteredClaims

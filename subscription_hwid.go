@@ -144,9 +144,3 @@ func subscriptionIP(r *http.Request) string {
 	}
 	return host
 }
-
-func recordSubscriptionUpdate(ctx context.Context, tx *sql.Tx, id int64, hwid string, r *http.Request) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO user_subscription_updates(user_id,created_at,user_agent,ip,hwid) VALUES($1,now(),$2,$3,$4)`, id,
-		truncateRunes(latin1Header(r.UserAgent()), 512), optionalText(subscriptionIP(r), 64), optionalText(hwid, 256))
-	return err
-}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -130,6 +131,9 @@ func TestSubscriptionHWIDRegistration(t *testing.T) {
 	expect("GET", "/links", device, 200)
 	// History is recorded only on ordinary, successful client downloads.
 	var count int
+	if err = p.flushSubscriptionUpdates(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if err = p.db.QueryRow("SELECT count(*) FROM user_subscription_updates WHERE user_id=100").Scan(&count); err != nil || count != 3 {
 		t.Fatal(count, err)
 	}

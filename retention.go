@@ -210,6 +210,9 @@ func (p *panel) runRetention(ctx context.Context) {
 
 // Keep each user's newest updates according to the existing subscription policy.
 func (p *panel) cleanupSubscriptionUpdates(ctx context.Context) error {
+	if err := p.flushSubscriptionUpdates(ctx); err != nil {
+		return err
+	}
 	_, err := p.db.ExecContext(ctx, `WITH config AS (
  SELECT coalesce((subscription->>'clients_limit')::integer,10) AS max_updates FROM settings ORDER BY id LIMIT 1
  ), ranked AS (

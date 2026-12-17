@@ -126,6 +126,10 @@ func (p *panel) subscriptionUpdateChart(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if err := p.flushSubscriptionUpdates(ctx); err != nil {
+		fail(w, 503)
+		return
+	}
 	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		fail(w, 503)

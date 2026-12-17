@@ -200,6 +200,7 @@ func main() {
 		workers.Go(func() { p.runAutoDelete(ctx) })
 		workers.Go(func() { p.runRetention(ctx) })
 		workers.Go(func() { p.runSubscriptionCleanup(ctx) })
+		workers.Go(func() { p.runSubscriptionUpdates(ctx) })
 	}
 	if p.nodeSync {
 		workers.Go(func() { p.runSync(ctx) })
@@ -219,6 +220,13 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(deadline); err != nil {
 		log.Print(err)
+	}
+	if p.write {
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer flushCancel()
+		if err := p.flushSubscriptionUpdates(flushCtx); err != nil {
+			log.Printf("final subscription update flush: %v", err)
+		}
 	}
 }
 

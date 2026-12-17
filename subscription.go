@@ -65,7 +65,7 @@ const permittedHosts = `SELECT ` + hostFields + `,inbound
 func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issued int64) {
 	preview := r.PathValue("owner") != ""
 	publicGET := !preview && r.Method == http.MethodGet
-	write := publicGET && p.write
+	write := publicGET && p.write && r.Header.Get("X-HWID") != ""
 	opts := &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
 	if write {
 		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
@@ -169,11 +169,22 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issu
 				return
 			}
 		}
-		if write && !manual {
-			if err := recordSubscriptionUpdate(r.Context(), tx, userID, hwid, r); err != nil {
+		// Commit registration before rendering; a registered device remains
+		// registered even if the client format subsequently fails.
+		if write {
+			if err := tx.Commit(); err != nil {
 				fail(w, 503)
 				return
 			}
+			tx, e = p.db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+			if e != nil {
+				fail(w, 503)
+				return
+			}
+			defer tx.Rollback()
+		}
+		if p.write && !manual {
+			p.queueSubscriptionUpdate(userID, hwid, r)
 		}
 	}
 	headers := w.Header()
