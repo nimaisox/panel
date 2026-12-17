@@ -1,7 +1,8 @@
 package main
 
 import (
-	"context"\n\t"crypto/rand"
+	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
