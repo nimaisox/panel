@@ -122,7 +122,6 @@ func (p *panel) adminManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/admin/by-id/{id}", p.protected(p.deleteAdmin))
 }
 
-
 func (p *panel) createAdmin(w http.ResponseWriter, r *http.Request) {
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
@@ -183,16 +182,36 @@ func (p *panel) createAdmin(w http.ResponseWriter, r *http.Request) {
 		dataLimit = *input.DataLimit
 	}
 	var telegram, webhook, subTemplate, subDomain, profileTitle, supportURL, customVars, note, notification, overrides any
-	if input.TelegramID != nil { telegram = *input.TelegramID }
-	if input.DiscordWebhook != nil { webhook = *input.DiscordWebhook }
-	if input.SubTemplate != nil { subTemplate = *input.SubTemplate }
-	if input.SubDomain != nil { subDomain = *input.SubDomain }
-	if input.ProfileTitle != nil { profileTitle = *input.ProfileTitle }
-	if input.SupportURL != nil { supportURL = *input.SupportURL }
-	if len(input.CustomVariables) > 0 { customVars = string(input.CustomVariables) }
-	if input.Note != nil { note = *input.Note }
-	if len(input.NotificationEnable) > 0 { notification = string(input.NotificationEnable) }
-	if len(input.PermissionOverrides) > 0 { overrides = string(input.PermissionOverrides) }
+	if input.TelegramID != nil {
+		telegram = *input.TelegramID
+	}
+	if input.DiscordWebhook != nil {
+		webhook = *input.DiscordWebhook
+	}
+	if input.SubTemplate != nil {
+		subTemplate = *input.SubTemplate
+	}
+	if input.SubDomain != nil {
+		subDomain = *input.SubDomain
+	}
+	if input.ProfileTitle != nil {
+		profileTitle = *input.ProfileTitle
+	}
+	if input.SupportURL != nil {
+		supportURL = *input.SupportURL
+	}
+	if len(input.CustomVariables) > 0 {
+		customVars = string(input.CustomVariables)
+	}
+	if input.Note != nil {
+		note = *input.Note
+	}
+	if len(input.NotificationEnable) > 0 {
+		notification = string(input.NotificationEnable)
+	}
+	if len(input.PermissionOverrides) > 0 {
+		overrides = string(input.PermissionOverrides)
+	}
 	var id int64
 	err = p.db.QueryRowContext(r.Context(), `INSERT INTO admins
 		(username,hashed_password,role_id,status,data_limit,telegram_id,discord_webhook,sub_template,sub_domain,profile_title,support_url,custom_variables,note,notification_enable,permission_overrides,created_at)
@@ -290,9 +309,13 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		if input.DataLimit != nil {
 			current := int64(0)
-			if currentLimit.Valid { current = currentLimit.Int64 }
+			if currentLimit.Valid {
+				current = currentLimit.Int64
+			}
 			next := *input.DataLimit
-			if next <= 0 { next = 0 }
+			if next <= 0 {
+				next = 0
+			}
 			if next != current {
 				reply(w, http.StatusForbidden, object{"detail": "You're not allowed to change your own data limit"})
 				return
@@ -317,23 +340,52 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 	var passwordHash any
 	if input.Password != nil {
 		hash, err := bcrypt.GenerateFromPassword([]byte(*input.Password), 12)
-		if err != nil { fail(w, http.StatusInternalServerError); return }
+		if err != nil {
+			fail(w, http.StatusInternalServerError)
+			return
+		}
 		passwordHash = string(hash)
 	}
 	var roleID, dataLimit, telegram, webhook, subTemplate, subDomain, profileTitle, supportURL, customVars, note, notification, overrides, status any
-	if input.RoleID != nil { roleID = *input.RoleID }
-	if input.DataLimit != nil { if *input.DataLimit > 0 { dataLimit = *input.DataLimit } else { dataLimit = nil } }
-	if input.TelegramID != nil { telegram = *input.TelegramID }
-	if input.DiscordWebhook != nil { webhook = *input.DiscordWebhook }
-	if input.SubTemplate != nil { subTemplate = *input.SubTemplate }
-	if input.SubDomain != nil { subDomain = *input.SubDomain }
-	if input.ProfileTitle != nil { profileTitle = *input.ProfileTitle }
-	if input.SupportURL != nil { supportURL = *input.SupportURL }
-	if len(input.CustomVariables) > 0 { customVars = string(input.CustomVariables) }
-	if input.Note != nil { note = *input.Note }
-	if len(input.NotificationEnable) > 0 { notification = string(input.NotificationEnable) }
-	if len(input.PermissionOverrides) > 0 { overrides = string(input.PermissionOverrides) }
-	if input.Status != nil { status = *input.Status }
+	if input.RoleID != nil {
+		roleID = *input.RoleID
+	}
+	if input.DataLimit != nil {
+		if *input.DataLimit > 0 { dataLimit = *input.DataLimit } else { dataLimit = nil }
+	}
+	if input.TelegramID != nil {
+		telegram = *input.TelegramID
+	}
+	if input.DiscordWebhook != nil {
+		webhook = *input.DiscordWebhook
+	}
+	if input.SubTemplate != nil {
+		subTemplate = *input.SubTemplate
+	}
+	if input.SubDomain != nil {
+		subDomain = *input.SubDomain
+	}
+	if input.ProfileTitle != nil {
+		profileTitle = *input.ProfileTitle
+	}
+	if input.SupportURL != nil {
+		supportURL = *input.SupportURL
+	}
+	if len(input.CustomVariables) > 0 {
+		customVars = string(input.CustomVariables)
+	}
+	if input.Note != nil {
+		note = *input.Note
+	}
+	if len(input.NotificationEnable) > 0 {
+		notification = string(input.NotificationEnable)
+	}
+	if len(input.PermissionOverrides) > 0 {
+		overrides = string(input.PermissionOverrides)
+	}
+	if input.Status != nil {
+		status = *input.Status
+	}
 	_, err = p.db.ExecContext(r.Context(), `UPDATE admins SET
 		hashed_password=COALESCE($2,hashed_password),
 		role_id=COALESCE($3,role_id),
@@ -370,11 +422,17 @@ func (p *panel) modifyAdmin(w http.ResponseWriter, r *http.Request) {
 				WHEN (data_limit IS NULL OR data_limit<=0 OR used_traffic<data_limit) AND status='limited' THEN CURRENT_TIMESTAMP
 				ELSE last_status_change END
 			WHERE id=$1`, id)
-		if err != nil { fail(w, http.StatusServiceUnavailable); return }
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
 	}
 	var raw []byte
 	err = p.db.QueryRowContext(r.Context(), "SELECT "+adminDetailsSQL+" FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE a.id=$1", id).Scan(&raw)
-	if err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	reply(w, http.StatusOK, json.RawMessage(raw))
 }
 
@@ -410,7 +468,10 @@ func (p *panel) deleteAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tx, err := p.db.BeginTx(r.Context(), nil)
-	if err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(r.Context(), "UPDATE users SET admin_id=NULL WHERE admin_id=$1", id); err != nil {
 		fail(w, http.StatusServiceUnavailable)
@@ -426,12 +487,18 @@ func (p *panel) deleteAdmin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable)
 		return
 	}
-	if err = tx.Commit(); err != nil { fail(w, http.StatusServiceUnavailable); return }
+	if err = tx.Commit(); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (p *panel) listAdmins(w http.ResponseWriter, r *http.Request) {
-	if !p.write { fail(w, http.StatusServiceUnavailable); return }
+	if !p.write {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
 	offset, limit := 0, 50
 	if value := r.URL.Query().Get("offset"); value != "" {
 		n, err := strconv.Atoi(value); if err != nil || n < 0 { fail(w,422); return }; offset=n
@@ -448,7 +515,9 @@ func (p *panel) listAdmins(w http.ResponseWriter, r *http.Request) {
 		ids:=strings.Split(value,",")
 		for _, raw := range ids { id,err:=strconv.ParseInt(raw,10,64);if err!=nil||id<=0{fail(w,422);return};conditions=append(conditions,"a.id=$"+strconv.Itoa(len(args)+1));args=append(args,id) }
 	}
-	if r.PathValue("isOwner") != "true" { conditions=append(conditions,"role.is_owner=false") }
+	if r.PathValue("isOwner") != "true" {
+		conditions=append(conditions,"role.is_owner=false")
+	}
 	where:=strings.Join(conditions," AND ")
 	var total,active,disabled,limited int
 	countQuery:="SELECT count(*),count(*) FILTER(WHERE a.status='active'),count(*) FILTER(WHERE a.status='disabled'),count(*) FILTER(WHERE a.status='limited') FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE "+where
