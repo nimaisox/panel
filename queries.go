@@ -8,15 +8,24 @@ import (
 )
 
 func (p *panel) profile(w http.ResponseWriter, r *http.Request) {
-	var id, used, total, roleID int64
-	var name, role string
-	var limit *int64
-	err := p.db.QueryRowContext(r.Context(), `SELECT a.id,a.username,a.used_traffic,a.data_limit,r.id,r.name,(SELECT count(*) FROM users WHERE admin_id=a.id)`+ownerSQL, r.PathValue("owner")).Scan(&id, &name, &used, &limit, &roleID, &role, &total)
+	var raw []byte
+	err := p.db.QueryRowContext(r.Context(), `SELECT
+		(to_jsonb(a)-'hashed_password') ||
+		jsonb_build_object(
+			'total_users',(SELECT count(*) FROM users WHERE admin_id=a.id),
+			'role',to_jsonb(role),
+			'is_owner',role.is_owner,
+			'is_disabled',a.status='disabled',
+			'is_limited',a.status='limited'
+		)
+		FROM admins a JOIN admin_roles role ON role.id=a.role_id
+		WHERE a.id=$1 AND a.username=$2`,
+		r.PathValue("ownerID"), r.PathValue("owner")).Scan(&raw)
 	if err != nil {
-		fail(w, 503)
+		fail(w, http.StatusServiceUnavailable)
 		return
 	}
-	reply(w, 200, object{"id": id, "username": name, "status": "active", "is_disabled": false, "is_limited": false, "used_traffic": used, "data_limit": limit, "total_users": total, "role": object{"id": roleID, "name": role, "is_owner": true}})
+	reply(w, http.StatusOK, json.RawMessage(raw))
 }
 
 func (p *panel) stats(w http.ResponseWriter, r *http.Request) {
