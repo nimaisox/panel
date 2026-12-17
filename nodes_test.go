@@ -177,6 +177,12 @@ func TestNodeDelivery(t *testing.T) {
 	if err := p.db.QueryRowContext(t.Context(), "SELECT count(*) FROM panel_node_changes WHERE node_id=1").Scan(&queued); err != nil || queued == 0 {
 		t.Fatalf("reset did not queue node user restoration: queued=%d err=%v", queued, err)
 	}
+	if _, err := p.db.ExecContext(t.Context(), "DELETE FROM panel_node_changes WHERE node_id=1 AND user_id=(SELECT id FROM users WHERE username='quota-reset-user')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.ExecContext(t.Context(), "DELETE FROM users WHERE username='quota-reset-user'"); err != nil {
+		t.Fatal(err)
+	}
 	var secondID int64
 	if err := p.db.QueryRowContext(t.Context(), `INSERT INTO nodes(name,address,port,status,created_at,uplink,downlink,server_ca,connection_type,sort_order)
 		VALUES('second-node','127.0.0.1',$1,'connected',now(),0,0,$2,'grpc',1) RETURNING id`,
