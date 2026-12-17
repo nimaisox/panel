@@ -87,7 +87,7 @@ func TestStandalone(t *testing.T) {
 	}
 	token = operatorLogin.Token
 	request("/api/groups", "", 403)
-	request("/api/users", "", 403)
+	request("/api/users", "", 200)
 	request("/api/admin/token", "username=admin&password=wrong", 401)
 	var login struct {
 		Token string `json:"access_token"`
@@ -233,7 +233,7 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 	}{
 		{"allowed simple read", "/api/users/simple", "GET", `{"users":{"read_simple":true}}`, true},
 		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
-		{"denied own scope until row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, false},
+		{"allowed own scope with row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, true},
 		{"allowed all scope", "/api/users", "GET", `{"users":{"read":{"scope":2}}}`, true},
 		{"invalid scope denied", "/api/users", "GET", `{"users":{"read":{"scope":3}}}`, false},
 		{"unknown scope field denied", "/api/users", "GET", `{"users":{"read":{"scope":2,"extra":true}}}`, false},
@@ -243,6 +243,9 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.name == "allowed own scope with row filtering" {
+				r.Pattern = "GET /api/users"
+			}
 			if got := apiKeyAllows(r, []byte(tc.permissions)); got != tc.want {
 				t.Fatalf("apiKeyAllows()=%v want %v", got, tc.want)
 			}
