@@ -238,7 +238,7 @@ func TestNodeUsageResetSchedule(t *testing.T) {
 	if err := p.enableSync(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.db.Exec(`INSERT INTO users(username,status) VALUES('node-reset-user','active')`); err != nil {
+	if _, err := p.db.Exec(`INSERT INTO users(username,status,used_traffic) VALUES('node-reset-user','active',0)`); err != nil {
 		t.Fatal(err)
 	}
 	var nodeID int64
