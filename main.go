@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -109,6 +110,7 @@ func handler(root *os.Root, prefix string) http.Handler {
 }
 
 func main() {
+	check := flag.Bool("healthcheck", false, "check the local HTTP server on the -listen port and exit")
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP address")
 	dir := flag.String("dashboard", "", "optional compiled dashboard directory")
 	dsn := os.Getenv("DATABASE_URL")
@@ -120,6 +122,12 @@ func main() {
 	write := flag.Bool("write", false, "allow user, group and host edits")
 	initOwner := flag.String("init-owner", "", "create new database with this owner")
 	flag.Parse()
+	if *check {
+		if err := checkHealth(*listen); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if dsn == "" {
 		log.Fatal("missing DATABASE_URL")
 	}
@@ -200,4 +208,29 @@ func main() {
 	if err := srv.Shutdown(deadline); err != nil {
 		log.Print(err)
 	}
+}
+
+// checkHealth runs in the distroless image without a shell or curl.
+func checkHealth(listen string) error {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return err
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Get("http://" + net.JoinHostPort(host, port) + "/health")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return errors.New(res.Status)
+	}
+	return nil
 }

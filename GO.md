@@ -35,11 +35,25 @@
 
 ## Docker
 
-    docker build -f Go.Dockerfile -t panel-go .
+    docker build -t panel-go .
     docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL panel-go
 
-نشانی PostgreSQL باید از داخل کانتینر قابل دسترس باشد. تصویر شامل داشبورد کامپایل‌شده است.
-برای فعال کردن ویرایش، بعد از نام تصویر سه گزینهٔ `-listen 0.0.0.0:8080 -dashboard /dashboard -write` را قرار دهید.
+برای Compose، از روی `.env.example` فایل `.env` بسازید و آدرس دیتابیس PostgreSQL را تنظیم کنید. دیتابیس باید از داخل کانتینر قابل دسترس باشد. Compose دیتابیس نمی‌سازد. روی دیتابیس تازه و خالی فقط یک بار مالک را ایجاد کنید.
+
+    docker compose build
+    read -rs -p 'Owner password: ' PANEL_OWNER_PASSWORD
+    export PANEL_OWNER_PASSWORD
+    docker compose run --rm -e PANEL_OWNER_PASSWORD pasarguard -init-owner owner
+    unset PANEL_OWNER_PASSWORD
+    docker compose up -d
+
+تصویر از `Dockerfile` اصلی ساخته می‌شود و داشبورد را هم کامپایل می‌کند. سرور در حالت پیش‌فرض فقط‌خواندنی است. پورت میزبان از طریق `PANEL_PORT` قابل تغییر است و فقط روی آدرس محلی منتشر می‌شود. برای دسترسی بیرونی TLS را روی پراکسی معکوس تنظیم کنید. بررسی سلامت داخل تصویر، مسیر `/health` روی پورت ۸۰۸۰ را می‌سنجد و وضعیت دیتابیس را بررسی نمی‌کند.
+
+برای فعال کردن ویرایش، همگام‌سازی و جمع‌آوری مصرف، پس از توقف گردآورندهٔ قبلی، زیر سرویس `pasarguard` این گزینه را قرار دهید.
+
+    command: ["-listen", "0.0.0.0:8080", "-dashboard", "/dashboard", "-write", "-sync-nodes", "-collect-usage"]
+
+این تصویر اسکریپت‌های Python، ابزارهای CLI و TUI قدیمی و مهاجرت خودکار Alembic را اجرا نمی‌کند. پیش از جایگزینی استقرار قبلی، نسخهٔ ساختار دیتابیس و قابلیت‌های پشتیبانی‌شده در این شاخه را بررسی کنید.
 
 ## ارتباط gRPC با نودها
 

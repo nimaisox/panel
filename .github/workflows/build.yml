@@ -101,36 +101,7 @@ jobs:
                   path: CHANGELOG.md
                   retention-days: 7
 
-    build-dashboard:
-        runs-on: ubuntu-latest
-        # Builds the frontend from source only; no repo or registry writes.
-        permissions:
-            contents: read
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v7
-
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
-              with:
-                  bun-version: latest
-
-            - name: Install dependencies
-              working-directory: ./dashboard
-              run: bun install --frozen-lockfile
-
-            - name: Build dashboard
-              run: ./build_dashboard.sh
-
-            - name: Upload dashboard build
-              uses: actions/upload-artifact@v7
-              with:
-                  name: dashboard-build
-                  path: ./dashboard/build/
-                  retention-days: 1
-
     build-images:
-        needs: build-dashboard
         strategy:
             matrix:
                 arch: [amd64, arm64]
@@ -149,12 +120,6 @@ jobs:
         steps:
             - name: Checkout
               uses: actions/checkout@v7
-
-            - name: Download dashboard build
-              uses: actions/download-artifact@v8
-              with:
-                  name: dashboard-build
-                  path: ./dashboard/build/
 
             - name: Set up Docker Buildx
               uses: docker/setup-buildx-action@v4

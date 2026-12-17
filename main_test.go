@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"net/http/httptest"
 
 	"os"
@@ -40,5 +41,18 @@ func TestPanel(t *testing.T) {
 		if w.Code != tc.status || !strings.HasPrefix(w.Body.String(), tc.body) || !strings.HasPrefix(w.Header().Get("Cache-Control"), tc.cache) {
 			t.Errorf("%s returned %d %v", tc.path, w.Code, w.Header())
 		}
+	}
+}
+
+func TestHealthCommand(t *testing.T) {
+	server := httptest.NewServer(handler(nil, "/dashboard/"))
+	defer server.Close()
+	if err := checkHealth(server.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	redirect := httptest.NewServer(http.RedirectHandler(server.URL+"/health", 302))
+	defer redirect.Close()
+	if checkHealth(redirect.Listener.Addr().String()) == nil {
+		t.Fatal("redirect accepted")
 	}
 }

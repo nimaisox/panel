@@ -1,8 +1,16 @@
 services:
   pasarguard:
-    image: pasarguard/panel:latest
-    restart: always
-    env_file: .env
-    network_mode: host
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      SQLALCHEMY_DATABASE_URL: ${SQLALCHEMY_DATABASE_URL:-}
+      DASHBOARD_PATH: ${DASHBOARD_PATH:-}
+      CUSTOM_TEMPLATES_DIRECTORY: ${CUSTOM_TEMPLATES_DIRECTORY:-}
+      HOME_PAGE_TEMPLATE: ${HOME_PAGE_TEMPLATE:-}
+      SUBSCRIPTION_PATH: ${SUBSCRIPTION_PATH:-}
+      XRAY_SUBSCRIPTION_PATH: ${XRAY_SUBSCRIPTION_PATH:-}
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-8080}:8080"
     volumes:
       - /var/lib/pasarguard:/var/lib/pasarguard
