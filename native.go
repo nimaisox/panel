@@ -141,19 +141,19 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	var keyID, adminID int64
 	var username string
 	var maxRequests sql.NullInt64
-	var deleteOnLimit, inheritPermissions bool
+	var deleteOnLimit, inheritPermissions, isOwner bool
 	var rolePermissions, keyPermissions []byte
 	err = tx.QueryRowContext(r.Context(), `SELECT k.id,a.id,a.username,k.max_requests,k.delete_on_limit,
-		k.inherit_permissions,role.permissions::text,k.permissions::text
+		k.inherit_permissions,role.is_owner,role.permissions::text,k.permissions::text
 		FROM api_keys k
 		JOIN admins a ON a.id=k.admin_id
 		JOIN admin_roles role ON role.id=a.role_id
 		WHERE k.key_hash=$1 AND k.status='active'
-		AND a.status='active' AND role.is_owner
+		AND a.status='active'
 		AND (k.expire_date IS NULL OR k.expire_date>CURRENT_TIMESTAMP)
 		AND (k.max_requests IS NULL OR k.request_count<k.max_requests)
 		FOR UPDATE OF k`, hash).Scan(&keyID, &adminID, &username, &maxRequests, &deleteOnLimit,
-		&inheritPermissions, &rolePermissions, &keyPermissions)
+		&inheritPermissions, &isOwner, &rolePermissions, &keyPermissions)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 401)
 		return false
@@ -188,7 +188,10 @@ func (p *panel) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw s
 	}
 	r.SetPathValue("owner", username)
 	r.SetPathValue("ownerID", strconv.FormatInt(adminID, 10))
-	r.SetPathValue("isOwner", "true")
+	r.SetPathValue("isOwner", strconv.FormatBool(isOwner))
+	r.SetPathValue("apiKeyID", strconv.FormatInt(keyID, 10))
+	r.SetPathValue("apiKeyInherit", strconv.FormatBool(inheritPermissions))
+	r.SetPathValue("apiKeyPermissions", string(permissions))
 	return true
 }
 
