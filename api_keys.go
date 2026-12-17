@@ -442,7 +442,7 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 		admin_id=COALESCE(NULLIF($2,0),admin_id),
 		name=COALESCE($3,name),
 		note=COALESCE($4,note),
-		permissions=COALESCE($5::jsonb,permissions),
+		permissions=COALESCE($5::json,permissions),
 		inherit_permissions=COALESCE($6,inherit_permissions),
 		expire_date=COALESCE($7,expire_date),
 		max_requests=COALESCE($8,max_requests),
