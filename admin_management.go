@@ -747,15 +747,14 @@ func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, object{"admins": items, "total": total})
 }
 
-
 type bulkAdminTarget struct {
-	id int64
-	username string
-	roleID int64
-	status string
-	used int64
-	isOwner bool
-	disconnectLimited bool
+	id                 int64
+	username           string
+	roleID             int64
+	status             string
+	used               int64
+	isOwner            bool
+	disconnectLimited  bool
 	disconnectDisabled bool
 }
 
@@ -804,8 +803,8 @@ func (p *panel) bulkAdminAction(action string) http.HandlerFunc {
 		targets := make([]bulkAdminTarget, 0, len(input.IDs))
 		for rows.Next() {
 			var target bulkAdminTarget
-			if err := rows.Scan(&target.id,&target.username,&target.roleID,&target.status,&target.used,
-				&target.isOwner,&target.disconnectLimited,&target.disconnectDisabled); err != nil {
+			if err := rows.Scan(&target.id, &target.username, &target.roleID, &target.status, &target.used,
+				&target.isOwner, &target.disconnectLimited, &target.disconnectDisabled); err != nil {
 				rows.Close()
 				fail(w, http.StatusServiceUnavailable)
 				return
@@ -846,8 +845,10 @@ func (p *panel) bulkAdminAction(action string) http.HandlerFunc {
 		switch action {
 		case "delete_admins":
 			if _, err = tx.ExecContext(r.Context(), "UPDATE users SET admin_id=NULL WHERE admin_id=ANY($1)", input.IDs); err == nil {
-				for _, table := range []string{"api_keys","passkey_challenges","admin_passkeys","admin_usage_logs","admin_notification_reminders"} {
-					if _, err = tx.ExecContext(r.Context(), "DELETE FROM "+table+" WHERE admin_id=ANY($1)", input.IDs); err != nil { break }
+				for _, table := range []string{"api_keys", "passkey_challenges", "admin_passkeys", "admin_usage_logs", "admin_notification_reminders"} {
+					if _, err = tx.ExecContext(r.Context(), "DELETE FROM "+table+" WHERE admin_id=ANY($1)", input.IDs); err != nil {
+						break
+					}
 				}
 			}
 			if err == nil {
@@ -855,25 +856,41 @@ func (p *panel) bulkAdminAction(action string) http.HandlerFunc {
 			}
 		case "reset_admins":
 			for _, target := range targets {
-				if _, err = tx.ExecContext(r.Context(), "DELETE FROM admin_notification_reminders WHERE admin_id=$1 AND type='data_usage'", target.id); err != nil { break }
-				if target.used > 0 {
-					if _, err = tx.ExecContext(r.Context(), "INSERT INTO admin_usage_logs(admin_id,used_traffic_at_reset,reset_at) VALUES($1,$2,CURRENT_TIMESTAMP)", target.id,target.used); err != nil { break }
+				if _, err = tx.ExecContext(r.Context(), "DELETE FROM admin_notification_reminders WHERE admin_id=$1 AND type='data_usage'", target.id); err != nil {
+					break
 				}
-				if _, err = tx.ExecContext(r.Context(), "UPDATE admins SET used_traffic=0,status=CASE WHEN status='limited' THEN 'active'::adminstatus ELSE status END,last_status_change=CASE WHEN status='limited' THEN CURRENT_TIMESTAMP ELSE last_status_change END WHERE id=$1", target.id); err != nil { break }
-				if p.nodeSync && target.status=="limited" && target.disconnectLimited {
-					if err = p.enqueueAdminUsers(r.Context(),tx,target.id); err != nil { break }
+				if target.used > 0 {
+					if _, err = tx.ExecContext(r.Context(), "INSERT INTO admin_usage_logs(admin_id,used_traffic_at_reset,reset_at) VALUES($1,$2,CURRENT_TIMESTAMP)", target.id, target.used); err != nil {
+						break
+					}
+				}
+				if _, err = tx.ExecContext(r.Context(), "UPDATE admins SET used_traffic=0,status=CASE WHEN status='limited' THEN 'active'::adminstatus ELSE status END,last_status_change=CASE WHEN status='limited' THEN CURRENT_TIMESTAMP ELSE last_status_change END WHERE id=$1", target.id); err != nil {
+					break
+				}
+				if p.nodeSync && target.status == "limited" && target.disconnectLimited {
+					if err = p.enqueueAdminUsers(r.Context(), tx, target.id); err != nil {
+						break
+					}
 				}
 			}
 		case "disable_admins", "enable_admins":
 			status := "active"
-			if action == "disable_admins" { status = "disabled" }
+			if action == "disable_admins" {
+				status = "disabled"
+			}
 			changedNames = []string{}
 			for _, target := range targets {
-				if target.status == status { continue }
-				if _, err = tx.ExecContext(r.Context(), "UPDATE admins SET status=$1::adminstatus,last_status_change=CURRENT_TIMESTAMP WHERE id=$2",status,target.id); err != nil { break }
-				changedNames = append(changedNames,target.username)
+				if target.status == status {
+					continue
+				}
+				if _, err = tx.ExecContext(r.Context(), "UPDATE admins SET status=$1::adminstatus,last_status_change=CURRENT_TIMESTAMP WHERE id=$2", status, target.id); err != nil {
+					break
+				}
+				changedNames = append(changedNames, target.username)
 				if p.nodeSync && target.disconnectDisabled {
-					if err = p.enqueueAdminUsers(r.Context(),tx,target.id); err != nil { break }
+					if err = p.enqueueAdminUsers(r.Context(), tx, target.id); err != nil {
+						break
+					}
 				}
 			}
 		case "disable_users", "activate_users", "delete_users":
@@ -882,25 +899,33 @@ func (p *panel) bulkAdminAction(action string) http.HandlerFunc {
 			if err == nil {
 				for rows.Next() {
 					var id int64
-					if err = rows.Scan(&id); err != nil { break }
-					userIDs = append(userIDs,id)
+					if err = rows.Scan(&id); err != nil {
+						break
+					}
+					userIDs = append(userIDs, id)
 				}
-				if err == nil { err = rows.Err() }
+				if err == nil {
+					err = rows.Err()
+				}
 				rows.Close()
 			}
 			if err == nil && action == "disable_users" {
-				_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='disabled'::userstatus,edit_at=CURRENT_TIMESTAMP WHERE admin_id=ANY($1) AND status='active'",input.IDs)
+				_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='disabled'::userstatus,edit_at=CURRENT_TIMESTAMP WHERE admin_id=ANY($1) AND status='active'", input.IDs)
 			}
 			if err == nil && action == "activate_users" {
-				_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='active'::userstatus,edit_at=CURRENT_TIMESTAMP WHERE admin_id=ANY($1) AND status='disabled'",input.IDs)
+				_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='active'::userstatus,edit_at=CURRENT_TIMESTAMP WHERE admin_id=ANY($1) AND status='disabled'", input.IDs)
 			}
-			if err == nil && action == "delete_users" && len(userIDs)>0 {
-				_, err = tx.ExecContext(r.Context(), "DELETE FROM users_groups_association WHERE user_id=ANY($1)",userIDs)
-				if err == nil { _, err = tx.ExecContext(r.Context(), "DELETE FROM users WHERE id=ANY($1)",userIDs) }
+			if err == nil && action == "delete_users" && len(userIDs) > 0 {
+				_, err = tx.ExecContext(r.Context(), "DELETE FROM users_groups_association WHERE user_id=ANY($1)", userIDs)
+				if err == nil {
+					_, err = tx.ExecContext(r.Context(), "DELETE FROM users WHERE id=ANY($1)", userIDs)
+				}
 			}
 			if err == nil && p.nodeSync {
 				for _, id := range userIDs {
-					if err = p.enqueue(tx,id,""); err != nil { break }
+					if err = p.enqueue(tx, id, ""); err != nil {
+						break
+					}
 				}
 			}
 		default:
