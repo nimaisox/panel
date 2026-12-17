@@ -464,7 +464,22 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	request("PUT", "/api/user/owner-only-user", `{"note":"forbidden"}`, managerAuth.Token, http.StatusNotFound)
 	request("PUT", "/api/user/manager-owned-user", `{"note":"updated by owner"}`, managerAuth.Token, http.StatusOK)
 	request("DELETE", "/api/user/owner-only-user", "", managerAuth.Token, http.StatusNotFound)
-	request("DELETE", "/api/user/manager-owned-user", "", managerAuth.Token, http.StatusNoContent)
+	bulkIDs := `{"ids":[` + strconv.FormatInt(managerRecord.ID, 10) + `]}`
+	request("POST", "/api/admins/bulk/users/disable", bulkIDs, login.Token, http.StatusOK)
+	disabledUser := request("GET", "/api/user/manager-owned-user", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(disabledUser, `"status":"disabled"`) {
+		t.Fatalf("bulk disable did not disable owned user: %s", disabledUser)
+	}
+	request("POST", "/api/admins/bulk/users/activate", bulkIDs, login.Token, http.StatusOK)
+	activeUser := request("GET", "/api/user/manager-owned-user", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(activeUser, `"status":"active"`) {
+		t.Fatalf("bulk activate did not activate owned user: %s", activeUser)
+	}
+	request("DELETE", "/api/admins/bulk/users", bulkIDs, login.Token, http.StatusOK)
+	emptyManagerUsers := request("GET", "/api/users", "", managerAuth.Token, http.StatusOK)
+	if !strings.Contains(emptyManagerUsers, `"total":0`) {
+		t.Fatalf("bulk user delete left users behind: %s", emptyManagerUsers)
+	}
 	requestAPIKey("GET", "/api/users/simple", "", managerKey.Secret, http.StatusOK)
 	requestAPIKey("GET", "/api/api_keys", "", managerKey.Secret, http.StatusForbidden)
 	requestAPIKey("POST", "/api/api_key", `{"name":"inherited-from-key","inherit_permissions":true}`, managerKey.Secret, http.StatusForbidden)
@@ -477,7 +492,6 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	}
 	request("DELETE", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNoContent)
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNotFound)
-	bulkIDs := `{"ids":[` + strconv.FormatInt(managerRecord.ID, 10) + `]}`
 	request("POST", "/api/admins/bulk/disable", bulkIDs, login.Token, http.StatusOK)
 	request("POST", "/api/admins/bulk/enable", bulkIDs, login.Token, http.StatusOK)
 	request("POST", "/api/admins/bulk/reset", bulkIDs, login.Token, http.StatusOK)
