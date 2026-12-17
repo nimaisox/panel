@@ -51,6 +51,8 @@ func TestLifecycle(t *testing.T) {
 		}
 		return v
 	}
+	call("GET", "/api/node/usage", "", 401)
+	call("GET", "/api/users/usage", "", 401)
 	token = call("POST", "/api/admin/token", "username=owner&password=sample-pass-1234", 200)["access_token"].(string)
 	call("POST", "/api/group", `{"name":"demo","inbound_tags":["Shadowsocks TCP"]}`, 201)
 	call("PUT", "/api/group/1", `{"name":"test","is_disabled":false}`, 200)
@@ -157,7 +159,9 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal("admin preview")
 	}
 	for range 2 {
+		call("GET", sub+"/usage", "", 200)
 		rotated := call("POST", path+"/revoke_sub", "", 200)
+		call("GET", sub+"/usage", "", 404)
 		fetch("GET", sub, "", 404)
 		call("GET", url, "", 404)
 		sub = rotated["subscription_url"].(string)

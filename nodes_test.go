@@ -232,6 +232,7 @@ func TestNodeDelivery(t *testing.T) {
 		t.Fatal("worker shutdown")
 	}
 	verifyUsage(t, ctx, p, fake)
+	verifyHistory(t, p, u["subscription_url"].(string), call)
 	if code := p.deliver(ctx, 1, false); code != 200 {
 		t.Fatal(code)
 	}
@@ -296,5 +297,46 @@ func verifyUsage(t *testing.T, ctx context.Context, p *panel, fake *testNode) {
  FROM users u JOIN admins a ON u.admin_id=a.id`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("traffic accounting", err)
+	}
+}
+
+func verifyHistory(t *testing.T, p *panel, sub string, call func(string, string, string, int) object) {
+	t.Helper()
+	get := func(path string) map[string]any {
+		t.Helper()
+		result := call("GET", path, "", 200)
+		return result["stats"].(map[string]any)
+	}
+	for _, path := range []string{"/api/user/example/usage", "/api/user/by-username/example/usage", "/api/user/by-id/1/usage", "/api/admin/owner/usage", "/api/admin/by-id/1/usage?group_by_node=true&node_id=2", "/api/admin/by-username/owner/usage", "/api/users/usage?admin=owner&core_id=1", sub + "/usage?group_by_node=true&node_id=2"} {
+		var sum float64
+		for _, row := range get(path)["-1"].([]any) {
+			sum += row.(map[string]any)["total_traffic"].(float64)
+		}
+		if sum != 24 {
+			t.Fatalf("history %s: %v", path, sum)
+		}
+	}
+	for _, path := range []string{"/api/node/usage?group_by_node=true", "/api/users/usage?group_by_admin=true", "/api/users/usage?node_id=1"} {
+		if get(path)["1"] == nil {
+			t.Fatal(path)
+		}
+	}
+	if len(get("/api/users/usage?node_id=2")) != 0 {
+		t.Fatal("node filter")
+	}
+	call("GET", "/api/users/usage?group_by_node=true&group_by_admin=true", "", 400)
+	call("GET", "/api/node/usage?period=minute&start=2000-01-01T00:00:00Z", "", 400)
+	call("GET", "/api/user/by-id/999/usage", "", 404)
+	if _, err := p.db.Exec(`INSERT INTO node_outbound_usages(node_id,outbound_tag,created_at,uplink,downlink)
+ SELECT 1,'direct',t,5,7 FROM unnest(ARRAY['2024-01-01 00:20Z','2024-01-01 00:30Z','2024-01-01 00:40Z','2024-01-01 01:30Z']::timestamptz[]) t`); err != nil {
+		t.Fatal(err)
+	}
+	points := get("/api/node/usage/outbounds?start=2024-01-01T03:40:00%2B03:30&end=2024-01-01T05:00:00%2B03:30")["direct"].([]any)
+	if len(points) != 1 {
+		t.Fatal(points)
+	}
+	point := points[0].(map[string]any)
+	if point["period_start"] != "2024-01-01T04:00:00+03:30" || point["uplink"] != float64(10) || point["downlink"] != float64(14) {
+		t.Fatal(point)
 	}
 }

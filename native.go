@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -128,6 +129,7 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		r.SetPathValue("owner", c.Subject)
+		r.SetPathValue("ownerID", strconv.FormatInt(c.ID, 10))
 		next(w, r)
 	}
 }
@@ -135,6 +137,7 @@ func (p *panel) protected(next http.HandlerFunc) http.HandlerFunc {
 func (p *panel) routes(public http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	p.userRoutes(mux)
+	p.historyRoutes(mux)
 	p.hostRoutes(mux)
 	p.nodeRoutes(mux)
 	p.catalog(mux)

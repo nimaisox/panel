@@ -32,7 +32,13 @@ func subscriptionPath() (string, error) {
 }
 
 func (p *panel) userRoutes(m *http.ServeMux) {
-	m.HandleFunc("GET /api/user/{uid}/subscription/{format}", p.protected(func(w http.ResponseWriter, r *http.Request) { p.download(w, r, r.PathValue("uid"), 0) }))
+	m.HandleFunc("GET /api/user/{uid}/{action}/{format}", p.protected(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("action") != "subscription" {
+			fail(w, 404)
+			return
+		}
+		p.download(w, r, r.PathValue("uid"), 0)
+	}))
 	m.HandleFunc("GET /api/users", p.protected(p.users))
 	for _, suffix := range []string{"{token}", "{token}/{$}", "{token}/{format}"} {
 		route := "GET " + p.subPath + suffix
@@ -233,6 +239,15 @@ func (p *panel) subscription(w http.ResponseWriter, r *http.Request) {
 	issued, e := strconv.ParseInt(parts[2], 10, 64)
 	if e != nil || issued <= 0 || issued > 253402300799 {
 		fail(w, 404)
+		return
+	}
+	if r.PathValue("format") == "usage" {
+		var id int64
+		if err := p.db.QueryRowContext(r.Context(), "SELECT u.id FROM users u WHERE "+validSubscription, parts[1], issued).Scan(&id); err != nil {
+			fail(w, 404)
+			return
+		}
+		p.history(w, r, "subscription", id)
 		return
 	}
 	if r.PathValue("format") != "info" {
