@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"golang.org/x/crypto/bcrypt"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -226,4 +228,80 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 			}
 		})
 	}
+}
+
+
+func TestAdminRoleManagement(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "roleowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("example"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE admins SET hashed_password=$1", string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(method, path, body, token string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	loginReq := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username=roleowner&password=example"))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginRes := httptest.NewRecorder()
+	h.ServeHTTP(loginRes, loginReq)
+	if loginRes.Code != http.StatusOK {
+		t.Fatalf("login got %d: %s", loginRes.Code, loginRes.Body.String())
+	}
+	var login struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal(loginRes.Body.Bytes(), &login); err != nil || login.Token == "" {
+		t.Fatal("missing owner token")
+	}
+	created := request("POST", "/api/admin-role", `{"name":"custom-role"}`, login.Token, http.StatusCreated)
+	var role struct {
+		ID int64 `json:"id"`
+		Name string `json:"name"`
+		IsOwner bool `json:"is_owner"`
+	}
+	if err := json.Unmarshal([]byte(created), &role); err != nil || role.ID <= 3 || role.Name != "custom-role" || role.IsOwner {
+		t.Fatalf("unexpected created role: %s", created)
+	}
+	request("PUT", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), `{"name":"updated-role","permissions":{"users":{"read":true}}}`, login.Token, http.StatusOK)
+	request("GET", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusOK)
+	request("DELETE", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusNoContent)
+	request("PUT", "/api/admin-role/1", `{"name":"not-owner"}`, login.Token, http.StatusForbidden)
+	request("DELETE", "/api/admin-role/2", "", login.Token, http.StatusForbidden)
+
+	assigned := request("POST", "/api/admin-role", `{"name":"assigned-role"}`, login.Token, http.StatusCreated)
+	if err := json.Unmarshal([]byte(assigned), &role); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec("UPDATE admins SET role_id=$1", role.ID); err != nil {
+		t.Fatal(err)
+	}
+	request("DELETE", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusConflict)
 }
