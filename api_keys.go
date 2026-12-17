@@ -158,6 +158,10 @@ func (p *panel) apiKeyRoutes(m *http.ServeMux) {
 const apiKeyResponseSQL = `(to_jsonb(k)-'key_hash') || jsonb_build_object('is_expired',k.expire_date IS NOT NULL AND k.expire_date<=CURRENT_TIMESTAMP)`
 
 func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -250,6 +254,10 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	offset, limit := 0, 50
 	if r.URL.Query().Has("offset") {
 		n, err := strconv.Atoi(r.URL.Query().Get("offset"))
@@ -325,6 +333,10 @@ func (p *panel) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) getAPIKey(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		fail(w, http.StatusUnprocessableEntity)
@@ -344,6 +356,10 @@ func (p *panel) getAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if r.PathValue("apiKeyID") != "" {
 		fail(w, http.StatusForbidden)
 		return
@@ -462,6 +478,10 @@ func (p *panel) modifyAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -506,6 +526,10 @@ func (p *panel) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
@@ -533,6 +557,10 @@ func (p *panel) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *panel) bulkDeleteAPIKeys(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
 		return
