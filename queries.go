@@ -8,8 +8,13 @@ import (
 )
 
 func (p *panel) profile(w http.ResponseWriter, r *http.Request) {
+	adminID, err := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
+	if err != nil || adminID <= 0 {
+		fail(w, http.StatusUnauthorized)
+		return
+	}
 	var raw []byte
-	err := p.db.QueryRowContext(r.Context(), `SELECT
+	err = p.db.QueryRowContext(r.Context(), `SELECT
 		(to_jsonb(a)-'hashed_password') ||
 		jsonb_build_object(
 			'total_users',(SELECT count(*) FROM users WHERE admin_id=a.id),
@@ -20,7 +25,7 @@ func (p *panel) profile(w http.ResponseWriter, r *http.Request) {
 		)
 		FROM admins a JOIN admin_roles role ON role.id=a.role_id
 		WHERE a.id=$1 AND a.username=$2`,
-		r.PathValue("ownerID"), r.PathValue("owner")).Scan(&raw)
+		adminID, r.PathValue("owner")).Scan(&raw)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable)
 		return
