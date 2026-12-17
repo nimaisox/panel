@@ -446,7 +446,7 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	if _, err := p.db.Exec("INSERT INTO users(username,admin_id,proxy_settings,status,used_traffic) VALUES('owner-only-user',1,$1,'active',0)", credentials()); err != nil {
 		t.Fatal(err)
 	}
-	managerUser := request("POST", "/api/user", `{"username":"manager-owned-user","group_ids":[`+strconv.FormatInt(groupID,10)+`]}`, managerAuth.Token, http.StatusCreated)
+	managerUser := request("POST", "/api/user", `{"username":"manager-owned-user","group_ids":[`+strconv.FormatInt(groupID, 10)+`]}`, managerAuth.Token, http.StatusCreated)
 	if !strings.Contains(managerUser, `"username":"manager-owned-user"`) {
 		t.Fatalf("manager create did not return its user: %s", managerUser)
 	}
