@@ -290,11 +290,20 @@ func (p *panel) runSync(ctx context.Context) {
 	var active sync.Map
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	resetTicker := time.NewTicker(30 * time.Second)
+	defer resetTicker.Stop()
+	if err := p.resetScheduledNodeUsage(ctx); err != nil && ctx.Err() == nil {
+		log.Print("cannot reset scheduled node usage")
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-resetTicker.C:
+			if err := p.resetScheduledNodeUsage(ctx); err != nil && ctx.Err() == nil {
+				log.Print("cannot reset scheduled node usage")
+			}
 		}
 		rows, e := p.db.QueryContext(ctx, `SELECT DISTINCT node_id FROM panel_node_changes JOIN nodes ON id=node_id WHERE status IN ('connected','limited') AND connection_type='grpc' ORDER BY node_id`)
 		if e != nil {

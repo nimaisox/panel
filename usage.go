@@ -235,6 +235,94 @@ const chargeUsers = `WITH delta AS (
  SELECT n.id,c.id FROM nodes n CROSS JOIN changes c WHERE n.connection_type='grpc' ORDER BY n.id,c.id
  ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision`
 
+
+func nodeUsageResetDue(now, last time.Time, strategy string, resetTime int) bool {
+	if resetTime == -1 {
+		days := map[string]int{"day": 1, "week": 7, "month": 30, "year": 365}[strategy]
+		return days > 0 && now.Sub(last) >= time.Duration(days)*24*time.Hour
+	}
+	seconds := now.Hour()*3600 + now.Minute()*60 + now.Second()
+	lastSeconds := last.Hour()*3600 + last.Minute()*60 + last.Second()
+	date := func(v time.Time) time.Time { return time.Date(v.Year(), v.Month(), v.Day(), 0, 0, 0, 0, time.UTC) }
+	switch strategy {
+	case "day":
+		return seconds >= resetTime && (date(now).After(date(last)) || lastSeconds < resetTime)
+	case "week":
+		weekday := func(v time.Time) int { return (int(v.Weekday()) + 6) % 7 }
+		currentWeek := weekday(now)*86400 + seconds
+		lastWeek := weekday(last)*86400 + lastSeconds
+		days := int(date(now).Sub(date(last)).Hours() / 24)
+		return days >= 7 && currentWeek >= resetTime && (lastWeek < resetTime || days > 7)
+	case "month":
+		targetDay := min(resetTime/86400, 28)
+		targetSeconds := resetTime % 86400
+		lastMonthPassed := now.Year() > last.Year() || now.Year() == last.Year() && (now.Month() > last.Month() ||
+			now.Month() == last.Month() && (last.Day() < targetDay || last.Day() == targetDay && lastSeconds < targetSeconds))
+		return (now.Day() > targetDay || now.Day() == targetDay && seconds >= targetSeconds) && lastMonthPassed
+	case "year":
+		targetDay := resetTime / 86400
+		targetSeconds := resetTime % 86400
+		lastYearPassed := now.Year() > last.Year() || now.Year() == last.Year() && last.YearDay() < targetDay
+		return (now.YearDay() > targetDay || now.YearDay() == targetDay && seconds >= targetSeconds) && lastYearPassed
+	default:
+		return false
+	}
+}
+
+// resetScheduledNodeUsage applies node quota reset schedules and restores nodes
+// that were disconnected after reaching their data limit.
+func (p *panel) resetScheduledNodeUsage(ctx context.Context) error {
+	rows, err := p.db.QueryContext(ctx, `SELECT n.id,n.status::text,n.data_limit_reset_strategy::text,n.reset_time,
+ n.created_at,coalesce(max(l.created_at),n.created_at)
+ FROM nodes n LEFT JOIN node_usage_reset_logs l ON l.node_id=n.id
+ WHERE n.data_limit_reset_strategy<>'no_reset'
+ AND n.status IN ('connected','limited','error','connecting')
+ GROUP BY n.id ORDER BY n.id`)
+	if err != nil {
+		return err
+	}
+	type candidate struct { id int64; status, strategy string; resetTime int; last time.Time }
+	var candidates []candidate
+	now := time.Now().UTC()
+	for rows.Next() {
+		var c candidate
+		var created time.Time
+		if err := rows.Scan(&c.id,&c.status,&c.strategy,&c.resetTime,&created,&c.last); err != nil {
+			rows.Close()
+			return err
+		}
+		if c.last.IsZero() { c.last = created }
+		if nodeUsageResetDue(now,c.last,c.strategy,c.resetTime) { candidates = append(candidates,c) }
+	}
+	if err := rows.Err(); err != nil { rows.Close(); return err }
+	if err := rows.Close(); err != nil { return err }
+	for _, c := range candidates {
+		tx, err := p.db.BeginTx(ctx,nil)
+		if err != nil { return err }
+		var locked bool
+		if err = tx.QueryRowContext(ctx,"SELECT pg_try_advisory_xact_lock($1)",-c.id).Scan(&locked); err != nil { tx.Rollback(); return err }
+		if !locked { tx.Rollback(); continue }
+		var status string
+		var up,down int64
+		if err = tx.QueryRowContext(ctx,"SELECT status::text,uplink,downlink FROM nodes WHERE id=$1 FOR UPDATE",c.id).Scan(&status,&up,&down); err != nil {
+			tx.Rollback()
+			if err == sql.ErrNoRows { continue }
+			return err
+		}
+		var last time.Time
+		err = tx.QueryRowContext(ctx,"SELECT coalesce(max(created_at),(SELECT created_at FROM nodes WHERE id=$1)) FROM node_usage_reset_logs WHERE node_id=$1",c.id).Scan(&last)
+		if err != nil { tx.Rollback(); return err }
+		if !nodeUsageResetDue(time.Now().UTC(),last,c.strategy,c.resetTime) { tx.Rollback(); continue }
+		if _,err=tx.ExecContext(ctx,"INSERT INTO node_usage_reset_logs(created_at,node_id,uplink,downlink) VALUES(now(),$1,$2,$3)",c.id,up,down);err!=nil { tx.Rollback();return err }
+		if status=="limited" {
+			if _,err=tx.ExecContext(ctx,"UPDATE nodes SET uplink=0,downlink=0,status='connected',last_status_change=now() WHERE id=$1",c.id);err!=nil {tx.Rollback();return err}
+			if _,err=tx.ExecContext(ctx,"INSERT INTO panel_node_changes(node_id,user_id) SELECT $1,id FROM users ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision",c.id);err!=nil {tx.Rollback();return err}
+		} else if _,err=tx.ExecContext(ctx,"UPDATE nodes SET uplink=0,downlink=0 WHERE id=$1",c.id);err!=nil {tx.Rollback();return err}
+		if err=tx.Commit();err!=nil{return err}
+	}
+	return nil
+}
+
 func (p *panel) runUsage(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()

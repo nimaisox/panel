@@ -201,6 +201,71 @@ VALUES
 	}
 }
 
+func TestNodeUsageResetSchedule(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	last := now.Add(-48 * time.Hour)
+	cases := []struct {
+		name string
+		strategy string
+		resetTime int
+		last time.Time
+		want bool
+	}{
+		{"daily interval due", "day", -1, last, true},
+		{"weekly interval not due", "week", -1, last, false},
+		{"weekly interval due", "week", -1, now.Add(-8 * 24 * time.Hour), true},
+		{"no reset", "no_reset", -1, now.Add(-500 * 24 * time.Hour), false},
+		{"daily scheduled before target", "day", 13 * 3600, last, false},
+		{"daily scheduled due", "day", 11 * 3600, last, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nodeUsageResetDue(now, tc.last, tc.strategy, tc.resetTime); got != tc.want {
+				t.Fatalf("nodeUsageResetDue()=%v want %v", got, tc.want)
+			}
+		})
+	}
+
+	dsn := testDB(t)
+	if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err := p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO users(username,status) VALUES('node-reset-user','active')`); err != nil {
+		t.Fatal(err)
+	}
+	var nodeID int64
+	if err := p.db.QueryRow(`INSERT INTO nodes(name,address,port,status,created_at,uplink,downlink,data_limit,data_limit_reset_strategy,reset_time)
+ VALUES('scheduled-reset','127.0.0.1',62050,'limited',now()-interval '8 days',120,80,100,'week',-1) RETURNING id`).Scan(&nodeID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.resetScheduledNodeUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var up, down, logs int64
+	if err := p.db.QueryRow(`SELECT status::text,uplink,downlink,
+ (SELECT count(*) FROM node_usage_reset_logs WHERE node_id=$1) FROM nodes WHERE id=$1`, nodeID).Scan(&status, &up, &down, &logs); err != nil {
+		t.Fatal(err)
+	}
+	if status != "connected" || up != 0 || down != 0 || logs != 1 {
+		t.Fatalf("scheduled reset state: status=%s up=%d down=%d logs=%d", status, up, down, logs)
+	}
+	var queued int
+	if err := p.db.QueryRow("SELECT count(*) FROM panel_node_changes WHERE node_id=$1", nodeID).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("expected restored user to be queued, got %d (%v)", queued, err)
+	}
+}
+
 func TestNextPlanActivation(t *testing.T) {
 	dsn := testDB(t)
 	if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {

@@ -336,6 +336,11 @@ func (p *panel) registerNode(w http.ResponseWriter, r *http.Request) {
 	if v.Reset == "no_reset" && v.ResetTime == 0 {
 		v.ResetTime = -1
 	}
+	maxResetTime := map[string]int{"day": 86400, "week": 7 * 86400, "month": 29 * 86400, "year": 366 * 86400}
+	if v.Reset != "no_reset" && v.ResetTime >= maxResetTime[v.Reset] {
+		fail(w, 422)
+		return
+	}
 	var exists bool
 	if err := p.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM core_configs WHERE id=$1 AND type='xray')", v.Core).Scan(&exists); err != nil || !exists {
 		fail(w, 422)
