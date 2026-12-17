@@ -70,7 +70,14 @@ func TestStandalone(t *testing.T) {
 		return w.Body.String()
 	}
 	request("/api/groups", "", 401)
-	request("/api/admin/token", "username=limited&password=example", 401)
+	var limitedLogin struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal([]byte(request("/api/admin/token", "username=limited&password=example", 200)), &limitedLogin); err != nil || limitedLogin.Token == "" {
+		t.Fatal("limited admin login")
+	}
+	token = limitedLogin.Token
+	request("/api/groups", "", 200)
 	request("/api/admin/token", "username=admin&password=wrong", 401)
 	var login struct {
 		Token string `json:"access_token"`
