@@ -114,3 +114,57 @@ func TestOnHoldTimeoutDisableAndDelete(t *testing.T) {
 		})
 	}
 }
+
+
+func TestPeriodicUsageReset(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err := p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.db.Exec(`
+INSERT INTO users(username,status,used_traffic,data_limit,data_limit_reset_strategy,created_at)
+VALUES
+ ('daily-due','limited',500,1000,'day',now()-interval '2 days'),
+ ('weekly-not-due','active',50,1000,'week',now()-interval '2 days'),
+ ('weekly-due','limited',700,1000,'week',now()-interval '8 days'),
+ ('never-reset','active',10,1000,'no_reset',now()-interval '500 days')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.resetPeriodicUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct {
+		status string
+		usage int64
+		logs int
+	}{
+		"daily-due": {"active", 0, 1},
+		"weekly-not-due": {"active", 50, 0},
+		"weekly-due": {"active", 0, 1},
+		"never-reset": {"active", 10, 0},
+	}
+	for username, expected := range want {
+		var status string
+		var usage int64
+		var logs int
+		if err := p.db.QueryRow(`SELECT u.status::text,u.used_traffic,
+ (SELECT count(*) FROM user_usage_logs l WHERE l.user_id=u.id)
+ FROM users u WHERE u.username=$1`, username).Scan(&status, &usage, &logs); err != nil {
+			t.Fatal(err)
+		}
+		if status != expected.status || usage != expected.usage || logs != expected.logs {
+			t.Errorf("%s: got status=%s usage=%d logs=%d, want %+v", username, status, usage, logs, expected)
+		}
+	}
+}
