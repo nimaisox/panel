@@ -163,3 +163,67 @@ func TestOwnerAPIKeyAuthenticationAndRequestLimit(t *testing.T) {
 		t.Fatalf("request_count=%d, want 1", count)
 	}
 }
+
+func TestCustomAPIKeyPermissions(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "customkey", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	raw := "pg_key_123e4567-e89b-42d3-a456-426614174001"
+	hash, ok := apiKeyHash(raw)
+	if !ok {
+		t.Fatal("test API key is invalid")
+	}
+	db, err := database(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO api_keys(admin_id,name,key_hash,api_key_trimmed,permissions,created_at,inherit_permissions)
+		VALUES(1,'restricted-key',$1,'pg_key_123***001','{"users":{"read_simple":true}}'::json,now(),false)`, hash); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(path string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("X-Api-Key", raw)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s got %d want %d: %s", path, w.Code, want, w.Body.String())
+		}
+	}
+	request("/api/users/simple", 200)
+	request("/api/groups", 403)
+}
+
+func TestAPIKeyPermissionEvaluation(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		method string
+		permissions string
+		want bool
+	}{
+		{"allowed simple read", "/api/users/simple", "GET", `{"users":{"read_simple":true}}`, true},
+		{"denied missing permission", "/api/groups", "GET", `{"users":{"read":true}}`, false},
+		{"denied own scope until row filtering", "/api/users", "GET", `{"users":{"read":{"scope":1}}}`, false},
+		{"allowed all scope", "/api/users", "GET", `{"users":{"read":{"scope":2}}}`, true},
+		{"unknown route denied", "/api/not-migrated", "GET", `{"users":{"read":true}}`, false},
+		{"identity endpoint", "/api/admin", "GET", `{}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			if got := apiKeyAllows(r, []byte(tc.permissions)); got != tc.want {
+				t.Fatalf("apiKeyAllows()=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
