@@ -14,6 +14,10 @@ func (p *panel) historyRoutes(m *http.ServeMux) {
 				p.hwids(w, r, r.PathValue("username"))
 				return
 			}
+			if scope == "user" && r.PathValue("rest") == "sub_update" {
+				p.userSubscriptionUpdates(w, r)
+				return
+			}
 			if r.PathValue("rest") != "" && r.PathValue("rest") != "usage" {
 				fail(w, 404)
 				return

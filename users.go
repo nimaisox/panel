@@ -96,14 +96,19 @@ func sign(key []byte, data string) string {
 
 type scanner interface{ Scan(...any) error }
 
-func (p *panel) userObject(row scanner, key []byte) (object, error) {
+func (p *panel) userObject(row scanner, key []byte, listItem ...bool) (object, error) {
 	var id, used, old, issued int64
 	var username, status, strategy, prefix string
 	var limit, aid, hwid *int64
 	var note, created, edited, online, expire, admin *string
 	var proxy, groups, nextPlan []byte
 	var autoDelete *int
-	err := row.Scan(&id, &username, &status, &used, &limit, &strategy, &note, &created, &edited, &online, &expire, &proxy, &aid, &admin, &hwid, &prefix, &groups, &autoDelete, &nextPlan, &old, &issued)
+	var hwidCount *int64
+	dest := []any{&id, &username, &status, &used, &limit, &strategy, &note, &created, &edited, &online, &expire, &proxy, &aid, &admin, &hwid, &prefix, &groups, &autoDelete, &nextPlan, &old, &issued}
+	if len(listItem) > 0 && listItem[0] {
+		dest = append(dest, &hwidCount)
+	}
+	err := row.Scan(dest...)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +121,9 @@ func (p *panel) userObject(row scanner, key []byte) (object, error) {
 	result := object{"id": id, "username": username, "status": status, "used_traffic": used, "lifetime_used_traffic": used + old, "data_limit": limit, "data_limit_reset_strategy": strategy, "note": note, "created_at": created, "edit_at": edited, "online_at": online, "expire": expire, "proxy_settings": json.RawMessage(proxy), "hwid_limit": hwid, "group_ids": json.RawMessage(groups), "subscription_url": strings.TrimRight(prefix, "/") + p.subPath + data + "." + sign(key, data), "admin": nil}
 	result["auto_delete_in_days"] = autoDelete
 	result["next_plan"] = json.RawMessage(nextPlan)
+	if len(listItem) > 0 && listItem[0] {
+		result["hwid_count"] = hwidCount
+	}
 	if aid != nil {
 		result["admin"] = object{"id": aid, "username": admin}
 	}
@@ -188,10 +196,28 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	canReadHWIDs := r.PathValue("isOwner") == "true"
+	if !canReadHWIDs {
+		raw, ok := p.effectiveAdminPermissions(r)
+		var grants map[string]map[string]json.RawMessage
+		if ok && json.Unmarshal(raw, &grants) == nil {
+			grant := grants["hwids"]["read"]
+			scope, scoped := permissionScope(grant)
+			canReadHWIDs = string(grant) == "true" || (scoped && scope > 0)
+		}
+	}
 	order := []string{}
 	for _, s := range q["sort"] {
 		col := strings.TrimPrefix(s, "-")
 		switch col {
+		case "hwid_count":
+			if canReadHWIDs {
+				if col != s {
+					col += " DESC"
+				}
+				order = append(order, col)
+			}
+			continue
 		case "id", "username", "status", "created_at", "edit_at", "online_at", "used_traffic", "expire", "data_limit":
 		default:
 			fail(w, 422)
@@ -214,7 +240,12 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), bind(userQuery+where+" ORDER BY "+strings.Join(order, ",")+" LIMIT ? OFFSET ?"), append(args, limit, offset)...)
+	countExpr := "NULL::bigint"
+	if canReadHWIDs {
+		countExpr = "(SELECT count(*) FROM user_hwids WHERE user_id=u.id)"
+	}
+	listQuery := strings.Replace(userQuery, " FROM users u LEFT JOIN", ", "+countExpr+" AS hwid_count FROM users u LEFT JOIN", 1)
+	rows, err := tx.QueryContext(r.Context(), bind(listQuery+where+" ORDER BY "+strings.Join(order, ",")+" LIMIT ? OFFSET ?"), append(args, limit, offset)...)
 	if err != nil {
 		fail(w, 503)
 		return
@@ -222,7 +253,7 @@ func (p *panel) users(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := []object{}
 	for rows.Next() {
-		v, e := p.userObject(rows, key)
+		v, e := p.userObject(rows, key, true)
 		if e != nil {
 			fail(w, 503)
 			return
@@ -276,5 +307,6 @@ func (p *panel) subscription(w http.ResponseWriter, r *http.Request) {
 	for _, k := range []string{"proxy_settings", "note", "admin", "subscription_url", "auto_delete_in_days"} {
 		delete(v, k)
 	}
+	v["ip"] = optionalText(subscriptionIP(r), 64)
 	reply(w, 200, v)
 }

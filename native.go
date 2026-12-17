@@ -292,6 +292,9 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 	if action := hwidAction(r); action != "" {
 		return apiPermission{Resource: "hwids", Action: action}, true
 	}
+	if subscriptionReadRoute(r) {
+		return apiPermission{Resource: "users", Action: "read"}, true
+	}
 	resource := ""
 	switch {
 	case path == "/api/admin" && r.Method == http.MethodGet:
@@ -474,7 +477,7 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		case r.Method == http.MethodGet && (pattern == "GET /api/users" || pattern == "GET /api/users/simple" ||
 			pattern == "GET /api/user/{username}" || pattern == "GET /api/user/by-username/{username}" ||
 			pattern == "GET /api/user/by-id/{uid}" || pattern == "GET /api/user/{username}/{rest}" ||
-			pattern == "GET /api/user/by-username/{username}/usage" || pattern == "GET /api/user/by-id/{id}/usage"):
+			pattern == "GET /api/user/by-username/{username}/usage" || pattern == "GET /api/user/by-id/{id}/usage" || subscriptionReadRoute(r)):
 			ownRoute = true
 		case r.Method == http.MethodPost && pattern == "POST /api/user":
 			ownRoute = true
@@ -583,6 +586,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	p.bulkUserRoutes(mux)
 	p.historyRoutes(mux)
 	p.hwidRoutes(mux)
+	p.subscriptionUpdateRoutes(mux)
 	p.hostRoutes(mux)
 	p.nodeRoutes(mux)
 	p.adminRoleRoutes(mux)

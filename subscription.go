@@ -15,11 +15,12 @@ import (
 )
 
 type subscriptionSettings struct {
-	Rules    []struct{ Pattern, Target string }
-	Manual   map[string]bool `json:"manual_sub_request"`
-	Interval string          `json:"update_interval"`
-	Title    string          `json:"profile_title"`
-	Support  string          `json:"support_url"`
+	Rules           []struct{ Pattern, Target string }
+	Manual          map[string]bool `json:"manual_sub_request"`
+	Interval        string          `json:"update_interval"`
+	Title           string          `json:"profile_title"`
+	Support         string          `json:"support_url"`
+	DisableTemplate bool            `json:"disable_sub_template"`
 }
 
 func (s subscriptionSettings) target(r *http.Request) string {
@@ -44,11 +45,8 @@ func (s subscriptionSettings) target(r *http.Request) string {
 const downloadQuery = `SELECT u.username,u.proxy_settings,u.used_traffic,coalesce(u.data_limit,0),
  coalesce(floor(extract(epoch from u.expire))::bigint,0),s.subscription,
  u.status='active' AND a.status='active' AND (u.expire IS NULL OR u.expire>now())
- AND (coalesce(u.data_limit,0)=0 OR u.used_traffic<u.data_limit)
- AND (u.hwid_limit=0 OR ar.hwid->>'mode'='disabled' OR
- (coalesce(ar.hwid->>'mode','use_global')='use_global' AND
- (s.hwid->>'enabled'='false' OR (NOT coalesce((s.hwid->>'forced')::boolean,false)
- AND coalesce(u.hwid_limit,(s.hwid->>'fallback_limit')::int,0)=0))))
+ AND (coalesce(u.data_limit,0)=0 OR u.used_traffic<u.data_limit),
+ u.id,u.hwid_limit,s.hwid,ar.hwid
  FROM users u JOIN admins a ON u.admin_id=a.id JOIN admin_roles ar ON ar.id=a.role_id
  CROSS JOIN settings s WHERE `
 
@@ -65,7 +63,14 @@ const permittedHosts = `SELECT ` + hostFields + `,inbound
  ORDER BY h.priority,h.id`
 
 func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issued int64) {
-	tx, e := p.db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	preview := r.PathValue("owner") != ""
+	publicGET := !preview && r.Method == http.MethodGet
+	write := publicGET && p.write
+	opts := &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
+	if write {
+		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, e := p.db.BeginTx(r.Context(), opts)
 	if e != nil {
 		fail(w, 503)
 		return
@@ -75,14 +80,24 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issu
 	var credentials, settings []byte
 	var used, total, expire int64
 	var allowed sql.NullBool
+	var userID int64
+	var userLimit *int64
+	var globalHWID, roleHWID []byte
 	filter := validSubscription
 	args := []any{id, issued}
-	preview := r.PathValue("owner") != ""
 	if preview {
 		filter = "u.id=$1"
 		args = args[:1]
+		if r.PathValue("ownScope") == "true" {
+			filter += " AND u.admin_id=$2"
+			args = append(args, mustAdminID(r))
+		}
 	}
-	e = tx.QueryRowContext(r.Context(), downloadQuery+filter+" LIMIT 1", args...).Scan(&username, &credentials, &used, &total, &expire, &settings, &allowed)
+	query := downloadQuery + filter + " LIMIT 1"
+	if write {
+		query += " FOR UPDATE OF u"
+	}
+	e = tx.QueryRowContext(r.Context(), query, args...).Scan(&username, &credentials, &used, &total, &expire, &settings, &allowed, &userID, &userLimit, &globalHWID, &roleHWID)
 	if e == sql.ErrNoRows {
 		fail(w, 404)
 		return
@@ -91,7 +106,7 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issu
 		fail(w, 503)
 		return
 	}
-	if !allowed.Bool {
+	if !allowed.Bool && r.Method != http.MethodHead {
 		fail(w, 403)
 		return
 	}
@@ -101,6 +116,15 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issu
 		fail(w, 503)
 		return
 	}
+	if !preview && r.PathValue("format") == "" && strings.Contains(r.Header.Get("Accept"), "text/html") && !conf.DisableTemplate {
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(200)
+			return
+		}
+		fail(w, 501)
+		return
+	}
 	format := conf.target(r)
 	if preview {
 		format = r.PathValue("format")
@@ -108,11 +132,49 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issu
 	switch format {
 	case "links", "links_base64", "outline", "clash", "clash_meta", "sing_box", "xray":
 	case "block":
-		fail(w, 403)
+		reply(w, 406, object{"detail": "Client not supported"})
 		return
 	default:
 		fail(w, 501)
 		return
+	}
+	if publicGET {
+		hwid, valid := subscriptionHWID(r)
+		if !valid {
+			reply(w, 400, object{"detail": "Value error, X-HWID must be an ID of at most 256 characters without control characters"})
+			return
+		}
+		manual := r.PathValue("format") != ""
+		enabled, forced, limit, err := subscriptionHWIDPolicy(globalHWID, roleHWID, userLimit, manual)
+		if err != nil {
+			fail(w, 503)
+			return
+		}
+		if enabled && forced && hwid == "" {
+			reply(w, 403, object{"detail": "HWID header required"})
+			return
+		}
+		if enabled && hwid != "" {
+			if !write {
+				fail(w, 503)
+				return
+			}
+			registered, err := registerSubscriptionHWID(r.Context(), tx, userID, hwid, limit, r)
+			if err != nil {
+				fail(w, 503)
+				return
+			}
+			if !registered {
+				reply(w, 403, object{"detail": "Device limit reached"})
+				return
+			}
+		}
+		if write && !manual {
+			if err := recordSubscriptionUpdate(r.Context(), tx, userID, hwid, r); err != nil {
+				fail(w, 503)
+				return
+			}
+		}
 	}
 	headers := w.Header()
 	headers.Set("Cache-Control", "no-store")
@@ -153,6 +215,11 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issu
 		}
 	}
 	if rows.Err() != nil {
+		fail(w, 503)
+		return
+	}
+	rows.Close()
+	if err := tx.Commit(); err != nil {
 		fail(w, 503)
 		return
 	}
