@@ -60,9 +60,13 @@ func decodeRoleInput(w http.ResponseWriter, r *http.Request) (roleInput, bool) {
 
 func roleJSONFields(input roleInput, defaults bool) (permissions, limits, features, access, hwid string, ok bool) {
 	p, ok := roleJSON(input.Permissions, `{}`)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	l, ok := roleJSON(input.Limits, `{"max_users":null,"data_limit_min":null,"data_limit_max":null,"expire_min":null,"expire_max":null,"min_hwid_per_user":null,"max_hwid_per_user":null,"on_hold_timeout_min":null,"on_hold_timeout_max":null}`)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	fallbackFeatures := `{}`
 	fallbackAccess := `{}`
 	fallbackHWID := `{}`
@@ -70,11 +74,17 @@ func roleJSONFields(input roleInput, defaults bool) (permissions, limits, featur
 		fallbackFeatures, fallbackAccess, fallbackHWID = defaultRoleFeatures, defaultRoleAccess, defaultRoleHWID
 	}
 	f, ok := roleJSON(input.Features, fallbackFeatures)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	a, ok := roleJSON(input.Access, fallbackAccess)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	h, ok := roleJSON(input.HWID, fallbackHWID)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	return p, l, f, a, h, true
 }
 
@@ -95,7 +105,9 @@ func (p *panel) createRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input, ok := decodeRoleInput(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	if input.Name == "" {
 		fail(w, http.StatusUnprocessableEntity)
 		return
@@ -106,9 +118,15 @@ func (p *panel) createRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	disabled, disconnectLimited, disconnectDisabled := false, true, true
-	if input.DisabledWhenLimited != nil { disabled = *input.DisabledWhenLimited }
-	if input.DisconnectUsersWhenLimited != nil { disconnectLimited = *input.DisconnectUsersWhenLimited }
-	if input.DisconnectUsersWhenDisabled != nil { disconnectDisabled = *input.DisconnectUsersWhenDisabled }
+	if input.DisabledWhenLimited != nil {
+		disabled = *input.DisabledWhenLimited
+	}
+	if input.DisconnectUsersWhenLimited != nil {
+		disconnectLimited = *input.DisconnectUsersWhenLimited
+	}
+	if input.DisconnectUsersWhenDisabled != nil {
+		disconnectDisabled = *input.DisconnectUsersWhenDisabled
+	}
 	var raw []byte
 	err := p.db.QueryRowContext(r.Context(), `INSERT INTO admin_roles
 		(name,is_owner,permissions,limits,features,access,hwid,disabled_when_limited,disconnect_users_when_limited,disconnect_users_when_disabled,created_at)
@@ -116,7 +134,11 @@ func (p *panel) createRole(w http.ResponseWriter, r *http.Request) {
 		RETURNING to_jsonb(admin_roles)`,
 		input.Name, permissions, limits, features, access, hwid, disabled, disconnectLimited, disconnectDisabled).Scan(&raw)
 	if err != nil {
-		if roleConflict(err) { fail(w, http.StatusConflict) } else { fail(w, http.StatusServiceUnavailable) }
+		if roleConflict(err) {
+			fail(w, http.StatusConflict)
+		} else {
+			fail(w, http.StatusServiceUnavailable)
+		}
 		return
 	}
 	reply(w, http.StatusCreated, json.RawMessage(raw))
@@ -133,7 +155,9 @@ func (p *panel) modifyRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input, ok := decodeRoleInput(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	if input.Name == "" && input.Permissions == nil && input.Limits == nil && input.Features == nil && input.Access == nil && input.HWID == nil &&
 		input.DisabledWhenLimited == nil && input.DisconnectUsersWhenLimited == nil && input.DisconnectUsersWhenDisabled == nil {
 		fail(w, http.StatusUnprocessableEntity)
@@ -179,16 +203,24 @@ func (p *panel) modifyRole(w http.ResponseWriter, r *http.Request) {
 		nullableJSON(input.Access), nullableJSON(input.HWID), input.DisabledWhenLimited,
 		input.DisconnectUsersWhenLimited, input.DisconnectUsersWhenDisabled).Scan(&raw)
 	if err != nil {
-		if roleConflict(err) { fail(w, http.StatusConflict) } else { fail(w, http.StatusServiceUnavailable) }
+		if roleConflict(err) {
+			fail(w, http.StatusConflict)
+		} else {
+			fail(w, http.StatusServiceUnavailable)
+		}
 		return
 	}
 	reply(w, http.StatusOK, json.RawMessage(raw))
 }
 
 func nullableJSON(raw json.RawMessage) any {
-	if len(raw) == 0 { return nil }
+	if len(raw) == 0 {
+		return nil
+	}
 	var value map[string]json.RawMessage
-	if json.Unmarshal(raw, &value) != nil || value == nil { return nil }
+	if json.Unmarshal(raw, &value) != nil || value == nil {
+		return nil
+	}
 	return string(raw)
 }
 
