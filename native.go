@@ -432,7 +432,8 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 		pattern := r.Pattern
 		switch {
 		case r.Method == http.MethodGet && (pattern == "GET /api/admins" || pattern == "GET /api/admins/simple" ||
-			pattern == "GET /api/admin/{username}/usage"):
+			pattern == "GET /api/admin/{username}/usage" || pattern == "GET /api/admin/by-username/{username}/usage" ||
+			pattern == "GET /api/admin/by-id/{id}/usage"):
 			r.SetPathValue("ownScope", "true")
 			return true
 		case r.Method == http.MethodPut && (pattern == "PUT /api/admin/{username}" ||
