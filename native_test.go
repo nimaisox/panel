@@ -419,3 +419,82 @@ func TestValidateAPIKeyPermissions(t *testing.T) {
 		})
 	}
 }
+
+
+func TestAdminManagementEndpoints(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "adminowner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("example"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE admins SET hashed_password=$1", string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	h := p.routes(handler(nil, "/dashboard/"))
+	request := func(method, path, body, token string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	login := func(username string) string {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/admin/token", strings.NewReader("username="+username+"&password=example"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("login %s got %d: %s", username, w.Code, w.Body.String())
+		}
+		var payload struct {
+			Token string `json:"access_token"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil || payload.Token == "" {
+			t.Fatalf("missing token for %s", username)
+		}
+		return payload.Token
+	}
+	ownerToken := login("adminowner")
+	created := request("POST", "/api/admin", `{"username":"manager","password":"example","role_id":2,"note":"created by test"}`, ownerToken, http.StatusCreated)
+	var admin struct {
+		ID       int64  `json:"id"`
+		Username string `json:"username"`
+		Role     struct {
+			IsOwner bool `json:"is_owner"`
+		} `json:"role"`
+	}
+	if err := json.Unmarshal([]byte(created), &admin); err != nil || admin.ID <= 0 || admin.Username != "manager" || admin.Role.IsOwner {
+		t.Fatalf("unexpected admin create response: %s", created)
+	}
+	request("POST", "/api/admin", `{"username":"owner-copy","password":"example","role_id":1}`, ownerToken, http.StatusForbidden)
+	request("GET", "/api/admins", "", ownerToken, http.StatusOK)
+	request("GET", "/api/admins/simple", "", ownerToken, http.StatusOK)
+	managerToken := login("manager")
+	request("GET", "/api/admins", "", managerToken, http.StatusOK)
+	request("PUT", "/api/admin/manager", `{"note":"self updated"}`, managerToken, http.StatusOK)
+	request("PUT", "/api/admin/adminowner", `{"note":"no access to owner"}`, managerToken, http.StatusForbidden)
+	request("PUT", "/api/admin/manager", `{"status":"disabled"}`, managerToken, http.StatusForbidden)
+	request("DELETE", "/api/admin/by-id/"+strconv.FormatInt(admin.ID, 10), "", managerToken, http.StatusNoContent)
+	request("GET", "/api/admins", "", managerToken, http.StatusOK)
+}
