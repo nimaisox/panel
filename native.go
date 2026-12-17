@@ -289,6 +289,9 @@ type apiPermission struct {
 // denied to custom API keys rather than implicitly inheriting owner access.
 func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 	path := r.URL.Path
+	if action := hwidAction(r); action != "" {
+		return apiPermission{Resource: "hwids", Action: action}, true
+	}
 	resource := ""
 	switch {
 	case path == "/api/admin" && r.Method == http.MethodGet:
@@ -435,7 +438,7 @@ func apiKeyAllows(r *http.Request, raw []byte) bool {
 	// separately below. A missing grant or scope=NONE still denies access.
 	if scope == 1 {
 		switch permission.Resource {
-		case "groups", "templates", "client_templates", "nodes", "hosts", "cores", "settings", "system", "admin_roles", "api_keys":
+		case "groups", "templates", "client_templates", "nodes", "hosts", "cores", "settings", "system", "admin_roles", "api_keys", "hwids":
 			return true
 		}
 	}
@@ -579,6 +582,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	p.userRoutes(mux)
 	p.bulkUserRoutes(mux)
 	p.historyRoutes(mux)
+	p.hwidRoutes(mux)
 	p.hostRoutes(mux)
 	p.nodeRoutes(mux)
 	p.adminRoleRoutes(mux)

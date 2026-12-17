@@ -10,6 +10,10 @@ import (
 func (p *panel) historyRoutes(m *http.ServeMux) {
 	register := func(path, scope string) {
 		m.HandleFunc("GET /api/"+path, p.protected(func(w http.ResponseWriter, r *http.Request) {
+			if scope == "user" && r.PathValue("rest") == "hwids" {
+				p.hwids(w, r, r.PathValue("username"))
+				return
+			}
 			if r.PathValue("rest") != "" && r.PathValue("rest") != "usage" {
 				fail(w, 404)
 				return

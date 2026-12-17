@@ -189,7 +189,7 @@ func (p *panel) userTemplateWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	if create {
 		err = tx.QueryRowContext(ctx, `INSERT INTO user_templates(name,data_limit,hwid_limit,expire_duration,username_prefix,username_suffix,extra_settings,status,reset_usages,on_hold_timeout,data_limit_reset_strategy,is_disabled)
- VALUES($1,coalesce($2,0),$3,coalesce($4,0),$5,$6,$7::json,coalesce($8::userstatuscreate,'active'),coalesce($9,false),$10,coalesce($11::datalimitresetstrategy,'no_reset'),coalesce($12,false)) RETURNING id`,
+ VALUES($1,coalesce($2::bigint,0),$3,coalesce($4::bigint,0),$5,$6,$7::json,coalesce($8::userstatuscreate,'active'),coalesce($9,false),$10,coalesce($11::datalimitresetstrategy,'no_reset'),coalesce($12,false)) RETURNING id`,
 			v.Name, v.DataLimit, hwid, v.ExpireDuration, v.UsernamePrefix, v.UsernameSuffix, extra, v.Status, v.ResetUsages, v.OnHoldTimeout, v.ResetStrategy, v.IsDisabled).Scan(&id)
 	} else {
 		_, err = tx.ExecContext(ctx, `UPDATE user_templates SET name=coalesce($1,name),data_limit=coalesce($2,data_limit),hwid_limit=CASE WHEN $3 THEN $4 ELSE hwid_limit END,expire_duration=coalesce($5,expire_duration),username_prefix=coalesce($6,username_prefix),username_suffix=coalesce($7,username_suffix),extra_settings=coalesce($8::json,extra_settings),status=coalesce($9::userstatuscreate,status),reset_usages=coalesce($10,reset_usages),on_hold_timeout=coalesce($11,on_hold_timeout),data_limit_reset_strategy=coalesce($12::datalimitresetstrategy,data_limit_reset_strategy),is_disabled=coalesce($13,is_disabled) WHERE id=$14`,

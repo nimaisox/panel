@@ -190,10 +190,13 @@ func TestLifecycle(t *testing.T) {
 	if reset["lifetime_used_traffic"] != float64(42) || reset["used_traffic"] != float64(0) {
 		t.Fatal("usage")
 	}
-	call("DELETE", "/api/group/1", "", 409)
+	call("DELETE", "/api/group/1", "", 204)
+	if v := call("GET", path, "", 200); len(v["group_ids"].([]any)) != 0 {
+		t.Fatal("deleted group still assigned", v)
+	}
 	call("DELETE", path, "", 204)
 	call("GET", url, "", 404)
-	call("DELETE", "/api/group/1", "", 204)
+	call("DELETE", "/api/group/1", "", 404)
 	if _, err := p.db.Exec("INSERT INTO nodes(name,address,port,status,created_at,uplink,downlink) VALUES('sample','localhost',80,'disabled',CURRENT_TIMESTAMP,0,0)"); err != nil {
 		t.Fatal(err)
 	}

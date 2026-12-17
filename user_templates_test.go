@@ -42,11 +42,11 @@ func TestUserTemplateLifecycle(t *testing.T) {
 	token = call("POST", "/api/admin/token", "username=owner&password=sample-pass-1234", 200)["access_token"].(string)
 	g := call("POST", "/api/group", `{"name":"demo","inbound_tags":["Shadowsocks TCP"]}`, 201)
 	group := int64(g["id"].(float64))
-	body := fmt.Sprintf(`{"name":"monthly","group_ids":[%d],"data_limit":1000,"expire_duration":3600,"hwid_limit":3,"status":"on_hold","extra_settings":{}}`, group)
+	body := fmt.Sprintf(`{"name":"monthly","group_ids":[%d],"data_limit":10737418240,"expire_duration":3600,"hwid_limit":3,"status":"on_hold","extra_settings":{}}`, group)
 	v := call("POST", "/api/user_template", body, 201)
 	id := int64(v["id"].(float64))
 	path := fmt.Sprintf("/api/user_template/%d", id)
-	if v["status"] != "on_hold" || v["extra_settings"].(map[string]any)["method"] != "chacha20-ietf-poly1305" {
+	if v["data_limit"] != float64(10737418240) || v["status"] != "on_hold" || v["extra_settings"].(map[string]any)["method"] != "chacha20-ietf-poly1305" {
 		t.Fatal(v)
 	}
 	call("POST", "/api/user_template", body, 409)
