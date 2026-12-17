@@ -231,7 +231,6 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 	}
 }
 
-
 func TestAdminRoleManagement(t *testing.T) {
 	dsn := testDB(t)
 	if err := initialize(dsn, "roleowner", "sample-pass-1234"); err != nil {
@@ -307,7 +306,6 @@ func TestAdminRoleManagement(t *testing.T) {
 	request("DELETE", "/api/admin-role/"+strconv.FormatInt(role.ID, 10), "", login.Token, http.StatusConflict)
 }
 
-
 func TestAPIKeyManagementEndpoints(t *testing.T) {
 	dsn := testDB(t)
 	if err := initialize(dsn, "keyowner", "sample-pass-1234"); err != nil {
@@ -338,36 +336,44 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	if loginRes.Code != http.StatusOK {
 		t.Fatalf("login got %d: %s", loginRes.Code, loginRes.Body.String())
 	}
-	var login struct { Token string `json:"access_token"` }
+	var login struct {
+		Token string `json:"access_token"`
+	}
 	if err := json.Unmarshal(loginRes.Body.Bytes(), &login); err != nil || login.Token == "" {
 		t.Fatal("missing token")
 	}
-	request := func(method,path,body,token string,want int) string {
+	request := func(method, path, body, token string, want int) string {
 		t.Helper()
-		r:=httptest.NewRequest(method,path,strings.NewReader(body))
-		r.Header.Set("Content-Type","application/json")
-		if token!="" {
-			r.Header.Set("Authorization","Bearer "+token)
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
 		}
-		w:=httptest.NewRecorder();h.ServeHTTP(w,r)
-		if w.Code!=want {
-			t.Fatalf("%s %s got %d want %d: %s",method,path,w.Code,want,w.Body.String())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
 		}
 		return w.Body.String()
 	}
-	created:=request("POST","/api/api_key",`{"name":"integration-key","inherit_permissions":false,"permissions":{"users":{"read_simple":true}},"max_requests":3}`,login.Token,http.StatusCreated)
-	var key struct { ID int64 `json:"id"`; Secret string `json:"api_key"`; Trimmed string `json:"api_key_trimmed"` }
-	if err:=json.Unmarshal([]byte(created),&key);err!=nil||key.ID<=0||!strings.HasPrefix(key.Secret,"pg_key_")||key.Trimmed=="" {
-		t.Fatalf("bad create response: %s",created)
+	created := request("POST", "/api/api_key", `{"name":"integration-key","inherit_permissions":false,"permissions":{"users":{"read_simple":true}},"max_requests":3}`, login.Token, http.StatusCreated)
+	var key struct {
+		ID      int64  `json:"id"`
+		Secret  string `json:"api_key"`
+		Trimmed string `json:"api_key_trimmed"`
 	}
-	request("GET","/api/api_keys","","",http.StatusUnauthorized)
-	request("GET","/api/api_keys","",login.Token,http.StatusOK)
-	request("GET","/api/api_key/"+strconv.FormatInt(key.ID,10),"",login.Token,http.StatusOK)
-	request("PATCH","/api/api_key/"+strconv.FormatInt(key.ID,10),`{"note":"updated","status":"disabled"}`,login.Token,http.StatusOK)
-	rotated:=request("POST","/api/api_key/"+strconv.FormatInt(key.ID,10)+"/revoke","",login.Token,http.StatusOK)
-	if !strings.Contains(rotated,`"api_key":"pg_key_`) {
-		t.Fatalf("revoke did not return a new secret: %s",rotated)
+	if err := json.Unmarshal([]byte(created), &key); err != nil || key.ID <= 0 ||
+		!strings.HasPrefix(key.Secret, "pg_key_") || key.Trimmed == "" {
+		t.Fatalf("bad create response: %s", created)
 	}
-	request("DELETE","/api/api_key/"+strconv.FormatInt(key.ID,10),"",login.Token,http.StatusNoContent)
-	request("GET","/api/api_key/"+strconv.FormatInt(key.ID,10),"",login.Token,http.StatusNotFound)
+	request("GET", "/api/api_keys", "", "", http.StatusUnauthorized)
+	request("GET", "/api/api_keys", "", login.Token, http.StatusOK)
+	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusOK)
+	request("PATCH", "/api/api_key/"+strconv.FormatInt(key.ID, 10), `{"note":"updated","status":"disabled"}`, login.Token, http.StatusOK)
+	rotated := request("POST", "/api/api_key/"+strconv.FormatInt(key.ID, 10)+"/revoke", "", login.Token, http.StatusOK)
+	if !strings.Contains(rotated, `"api_key":"pg_key_`) {
+		t.Fatalf("revoke did not return a new secret: %s", rotated)
+	}
+	request("DELETE", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNoContent)
+	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNotFound)
 }
