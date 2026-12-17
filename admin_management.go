@@ -713,4 +713,3 @@ func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, http.StatusOK, object{"admins": items, "total": total})
 }
-
