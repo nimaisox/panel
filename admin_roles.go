@@ -17,15 +17,15 @@ const defaultRoleAccess = `{"require_template":false,"allowed_template_ids":null
 const defaultRoleHWID = `{"mode":"use_global","enabled":true,"forced":false,"require_hwid_for_manual_sub":false,"fallback_limit":null,"min_limit":null,"max_limit":null}`
 
 type roleInput struct {
-	Name                         string          `json:"name"`
-	Permissions                  json.RawMessage `json:"permissions"`
-	Limits                       json.RawMessage `json:"limits"`
-	Features                     json.RawMessage `json:"features"`
-	Access                       json.RawMessage `json:"access"`
-	HWID                         json.RawMessage `json:"hwid"`
-	DisabledWhenLimited          *bool           `json:"disabled_when_limited"`
-	DisconnectUsersWhenLimited   *bool           `json:"disconnect_users_when_limited"`
-	DisconnectUsersWhenDisabled  *bool           `json:"disconnect_users_when_disabled"`
+	Name                        string          `json:"name"`
+	Permissions                 json.RawMessage `json:"permissions"`
+	Limits                      json.RawMessage `json:"limits"`
+	Features                    json.RawMessage `json:"features"`
+	Access                      json.RawMessage `json:"access"`
+	HWID                        json.RawMessage `json:"hwid"`
+	DisabledWhenLimited         *bool           `json:"disabled_when_limited"`
+	DisconnectUsersWhenLimited  *bool           `json:"disconnect_users_when_limited"`
+	DisconnectUsersWhenDisabled *bool           `json:"disconnect_users_when_disabled"`
 }
 
 func roleJSON(raw json.RawMessage, fallback string) (string, bool) {
