@@ -340,3 +340,37 @@ func verifyHistory(t *testing.T, p *panel, sub string, call func(string, string,
 		t.Fatal(point)
 	}
 }
+
+func TestExpiry(t *testing.T) {
+	file := testDB(t)
+	if err := initialize(file, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(file, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err = p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.db.Exec(`INSERT INTO users(username,status,used_traffic,expire,proxy_settings)
+ VALUES('past','active',0,now()-interval '1 minute','{}'),
+ ('future','active',0,now()+interval '1 day','{}'),
+ ('disabled','disabled',0,now()-interval '1 minute','{}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = p.expireUsers(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ok bool
+	err = p.db.QueryRow(`SELECT count(*) FILTER(WHERE username='past' AND status='expired')=1
+ AND count(*) FILTER(WHERE username='future' AND status='active')=1
+ AND count(*) FILTER(WHERE username='disabled' AND status='disabled')=1 FROM users`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("expiry", err)
+	}
+}

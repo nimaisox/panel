@@ -282,6 +282,7 @@ func (p *panel) runSync(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	workers.Go(func() { p.keepAlive(ctx) })
+	workers.Go(func() { p.runExpiry(ctx) })
 	if p.collectUsage {
 		workers.Go(func() { p.runUsage(ctx) })
 	}
