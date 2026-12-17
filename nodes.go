@@ -423,14 +423,39 @@ func (p *panel) nodeOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(r.Context(), "SELECT id,sort_order FROM nodes WHERE id=ANY($1) ORDER BY id FOR UPDATE", input.OrderedIDs)
+	rows, err := tx.QueryContext(r.Context(), "SELECT id FROM nodes WHERE id=ANY($1) ORDER BY id FOR UPDATE", input.OrderedIDs)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable)
 		return
 	}
+	found := 0
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		found++
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	rows.Close()
+	if found != len(input.OrderedIDs) {
+		fail(w, http.StatusNotFound)
+		return
+	}
 	type nodeOrderSlot struct {
-		id int64
+		id    int64
 		order int
+	}
+	rows, err = tx.QueryContext(r.Context(), "SELECT id,sort_order FROM nodes WHERE id=ANY($1) ORDER BY sort_order,id", input.OrderedIDs)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
 	}
 	slots := make([]nodeOrderSlot, 0, len(input.OrderedIDs))
 	for rows.Next() {
