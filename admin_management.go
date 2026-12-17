@@ -120,6 +120,9 @@ func (p *panel) adminManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/admin/{username}", p.protected(p.deleteAdmin))
 	m.HandleFunc("DELETE /api/admin/by-username/{username}", p.protected(p.deleteAdmin))
 	m.HandleFunc("DELETE /api/admin/by-id/{id}", p.protected(p.deleteAdmin))
+	m.HandleFunc("POST /api/admin/{username}/reset", p.protected(p.resetAdminUsage))
+	m.HandleFunc("POST /api/admin/by-username/{username}/reset", p.protected(p.resetAdminUsage))
+	m.HandleFunc("POST /api/admin/by-id/{id}/reset", p.protected(p.resetAdminUsage))
 }
 
 func (p *panel) createAdmin(w http.ResponseWriter, r *http.Request) {
@@ -716,4 +719,104 @@ func (p *panel) listAdminsSimple(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, object{"admins": items, "total": total})
+}
+
+
+func (p *panel) resetAdminUsage(w http.ResponseWriter, r *http.Request) {
+	if !p.write {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	id, err := p.resolveAdminID(r)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity)
+		return
+	}
+	tx, err := p.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+	var roleID int64
+	var used int64
+	var status string
+	var disconnectWhenLimited bool
+	err = tx.QueryRowContext(r.Context(), `SELECT a.role_id,a.used_traffic,a.status::text,role.disconnect_users_when_limited
+		FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE a.id=$1 FOR UPDATE OF a`, id).
+		Scan(&roleID, &used, &status, &disconnectWhenLimited)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if roleID == 1 && r.PathValue("isOwner") != "true" {
+		fail(w, http.StatusForbidden)
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), "DELETE FROM admin_notification_reminders WHERE admin_id=$1 AND type='data_usage'", id); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if used > 0 {
+		if _, err = tx.ExecContext(r.Context(), "INSERT INTO admin_usage_logs(admin_id,used_traffic_at_reset,reset_at) VALUES($1,$2,CURRENT_TIMESTAMP)", id, used); err != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+	}
+	_, err = tx.ExecContext(r.Context(), `UPDATE admins SET used_traffic=0,
+		status=CASE WHEN status='limited' THEN 'active'::adminstatus ELSE status END,
+		last_status_change=CASE WHEN status='limited' THEN CURRENT_TIMESTAMP ELSE last_status_change END
+		WHERE id=$1`, id)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	if p.nodeSync && status == "limited" && disconnectWhenLimited {
+		rows, queryErr := tx.QueryContext(r.Context(), "SELECT id FROM users WHERE admin_id=$1 ORDER BY id", id)
+		if queryErr != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		var userIDs []int64
+		for rows.Next() {
+			var userID int64
+			if rows.Scan(&userID) != nil {
+				rows.Close()
+				fail(w, http.StatusServiceUnavailable)
+				return
+			}
+			userIDs = append(userIDs, userID)
+		}
+		if rows.Err() != nil {
+			rows.Close()
+			fail(w, http.StatusServiceUnavailable)
+			return
+		}
+		rows.Close()
+		for _, userID := range userIDs {
+			if err = p.enqueue(tx, userID, ""); err != nil {
+				fail(w, http.StatusServiceUnavailable)
+				return
+			}
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	var raw []byte
+	err = p.db.QueryRowContext(r.Context(), "SELECT "+adminDetailsSQL+" FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE a.id=$1", id).Scan(&raw)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, json.RawMessage(raw))
 }
