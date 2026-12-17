@@ -31,7 +31,6 @@ type adminInput struct {
 	PermissionOverrides json.RawMessage `json:"permission_overrides"`
 }
 
-
 func validAdminPassword(password, username string) bool {
 	if len(password) < 12 || len([]byte(password)) > 72 || strings.Contains(password, `"`) {
 		return false
