@@ -34,6 +34,9 @@ func (p *panel) runExpiry(ctx context.Context) {
 		if err := p.limitUsers(ctx); err != nil && ctx.Err() == nil {
 			log.Print("cannot limit users")
 		}
+		if err := p.processOnHoldTimeouts(ctx); err != nil && ctx.Err() == nil {
+			log.Print("cannot process on-hold timeouts")
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -72,4 +75,69 @@ func (p *panel) limitUsers(ctx context.Context) error {
  WHERE n.connection_type='grpc' ORDER BY n.id,u.id
  ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision`)
 	return err
+}
+
+
+// processOnHoldTimeouts applies the configured action to users that never came
+// online before their on-hold timeout. Online users are activated by activateUsers
+// first and are therefore excluded from this query.
+func (p *panel) processOnHoldTimeouts(ctx context.Context) error {
+	var action string
+	if err := p.db.QueryRowContext(ctx, `SELECT coalesce(general->>'on_hold_timeout_action','activate')
+ FROM settings ORDER BY id LIMIT 1`).Scan(&action); err != nil {
+		return err
+	}
+	if action == "" || action == "activate" {
+		return nil
+	}
+	if action != "disable" && action != "delete" {
+		return nil
+	}
+
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM users
+ WHERE status='on_hold' AND on_hold_timeout<=now()
+ AND (online_at IS NULL OR online_at<coalesce(edit_at,created_at))
+ ORDER BY id FOR UPDATE SKIP LOCKED`)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := p.enqueue(tx, id, ""); err != nil {
+			return err
+		}
+	}
+	if len(ids) == 0 {
+		return tx.Commit()
+	}
+	if action == "disable" {
+		_, err = tx.ExecContext(ctx, `UPDATE users SET status='disabled',last_status_change=now()
+ WHERE id=ANY($1)`, ids)
+	} else {
+		_, err = tx.ExecContext(ctx, `DELETE FROM users WHERE id=ANY($1)`, ids)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
