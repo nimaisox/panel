@@ -82,7 +82,7 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 	}
 	var newStatus string = "active"
 	var expireSQL any
-	var onHoldTimeout any
+	var onHoldTimeout sql.NullInt64
 	var onHoldDuration any
 	var resetStrategy string
 	var extraSettings []byte
@@ -103,10 +103,8 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 		if newStatus == "on_hold" {
 			onHoldDuration = nextExpire
 			expireSQL = nil
-			if timeoutSeconds, ok := onHoldTimeout.(int64); ok && timeoutSeconds > 0 {
-				onHoldTimeout = timeoutSeconds
-			} else {
-				onHoldTimeout = nil
+			if !onHoldTimeout.Valid || onHoldTimeout.Int64 <= 0 {
+				onHoldTimeout = sql.NullInt64{}
 			}
 		} else {
 			onHoldDuration = nil
