@@ -578,7 +578,7 @@ func TestCoreCRUDAndOrdering(t *testing.T) {
 		t.Fatalf("core order was not applied: %s", ordered)
 	}
 	request("DELETE", "/api/core/1", "", token, http.StatusForbidden)
-	bulkBody := `{"ids":[` + strconv.FormatInt(firstID, 10) + "," + strconv.FormatInt(nextID, 10) + `]}``
+	bulkBody := `{"ids":[` + strconv.FormatInt(firstID, 10) + "," + strconv.FormatInt(nextID, 10) + `]}`
 	request("POST", "/api/cores/bulk/delete", bulkBody, token, http.StatusOK)
 	remaining := request("GET", "/api/cores", "", token, http.StatusOK)
 	if !strings.Contains(remaining, `"count":1`) || strings.Contains(remaining, "renamed-core") || strings.Contains(remaining, "test-core-b") {
