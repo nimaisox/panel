@@ -65,6 +65,22 @@ func TestNextPlanAPI(t *testing.T) {
 	if user["next_plan"] != nil {
 		t.Fatal("next plan was not removed")
 	}
+	call("PUT", path, `{"next_plan":{"data_limit":500}}`, 200)
+	if _, err := p.db.Exec("UPDATE users SET used_traffic=10 WHERE username='planuser'"); err != nil {
+		t.Fatal(err)
+	}
+	user = call("POST", path+"/reset", "", 200)
+	if user["next_plan"] != nil || user["lifetime_used_traffic"] != float64(50) {
+		t.Fatalf("selected reset must remove next plan and preserve usage: %v", user)
+	}
+	if _, err := p.db.Exec("UPDATE users SET used_traffic=5,status='disabled',expire=now()-interval '1 day' WHERE username='planuser'"); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/user/s/reset", "", 200)
+	user = call("GET", path, "", 200)
+	if user["lifetime_used_traffic"] != float64(0) || user["status"] != "disabled" {
+		t.Fatalf("global reset must clear lifetime history and preserve disabled status: %v", user)
+	}
 }
 
 func TestAutoDeleteRetention(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -92,6 +93,9 @@ func (p *panel) bulkUsers(action string) http.HandlerFunc {
 		ids := make([]int64, 0, len(targets))
 		names := make([]string, 0, len(targets))
 		for _, v := range targets {
+			if action == "disable" && v.status == "disabled" || action == "enable" && v.status != "disabled" {
+				continue
+			}
 			ids = append(ids, v.id)
 			names = append(names, v.username)
 		}
@@ -136,27 +140,11 @@ func (p *panel) bulkUsers(action string) http.HandlerFunc {
 				_, err = tx.ExecContext(r.Context(), "DELETE FROM users WHERE id=ANY($1)", ids)
 			}
 		} else if action == "reset" {
-			_, err = tx.ExecContext(r.Context(), "INSERT INTO user_usage_logs(user_id,used_traffic_at_reset,reset_at) SELECT id,used_traffic,now() FROM users WHERE id=ANY($1)", ids)
-			if err == nil {
-				_, err = tx.ExecContext(r.Context(), "UPDATE users SET used_traffic=0,status=CASE WHEN expire IS NOT NULL AND expire<=now() THEN 'expired'::userstatus WHEN status='limited' THEN 'active'::userstatus ELSE status END,last_status_change=CASE WHEN expire IS NOT NULL AND expire<=now() OR status='limited' THEN now() ELSE last_status_change END,edit_at=now() WHERE id=ANY($1)", ids)
-			}
-			if err == nil {
-				_, err = tx.ExecContext(r.Context(), "DELETE FROM next_plans WHERE user_id=ANY($1)", ids)
-			}
-			if err == nil {
-				_, err = tx.ExecContext(r.Context(), "DELETE FROM notification_reminders WHERE user_id=ANY($1) AND type='data_usage'", ids)
-			}
-			if err == nil {
-				var clean bool
-				err = tx.QueryRowContext(r.Context(), "SELECT coalesce((general->'usage'->>'reset_usage_clean_chart_data')::boolean,false) FROM settings ORDER BY id LIMIT 1").Scan(&clean)
-				if err == nil && clean {
-					_, err = tx.ExecContext(r.Context(), "DELETE FROM node_user_usages WHERE user_id=ANY($1)", ids)
-				}
-			}
+			err = resetSelectedUserUsage(r.Context(), tx, ids)
 		} else if action == "disable" {
-			_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='disabled'::userstatus,edit_at=now(),last_status_change=now() WHERE id=ANY($1) AND status<>'disabled'", ids)
+			_, err = tx.ExecContext(r.Context(), "UPDATE users SET status='disabled'::userstatus,last_status_change=now() WHERE id=ANY($1) AND status<>'disabled'", ids)
 		} else if action == "enable" {
-			_, err = tx.ExecContext(r.Context(), "UPDATE users SET status=CASE WHEN expire IS NOT NULL AND expire<=now() THEN 'expired'::userstatus WHEN data_limit>0 AND used_traffic>=data_limit THEN 'limited'::userstatus ELSE 'active'::userstatus END,edit_at=now(),last_status_change=now() WHERE id=ANY($1) AND status='disabled'", ids)
+			_, err = tx.ExecContext(r.Context(), "UPDATE users SET status=CASE WHEN expire IS NOT NULL AND expire<=now() THEN 'expired'::userstatus WHEN data_limit>0 AND used_traffic>=data_limit THEN 'limited'::userstatus WHEN on_hold_expire_duration IS NOT NULL THEN 'on_hold'::userstatus ELSE 'active'::userstatus END,edit_at=CASE WHEN (expire IS NULL OR expire>now()) AND (data_limit IS NULL OR data_limit<=0 OR used_traffic<data_limit) AND on_hold_expire_duration IS NOT NULL THEN now() ELSE edit_at END,last_status_change=now() WHERE id=ANY($1) AND status='disabled'", ids)
 		} else if action == "revoke" {
 			for _, id := range ids {
 				_, err = tx.ExecContext(r.Context(), "UPDATE users AS u SET sub_revoked_at=to_timestamp("+tokenEpoch+")+interval '1 millisecond',proxy_settings=$1 WHERE id=$2", credentials(), id)
@@ -214,15 +202,14 @@ func (p *panel) resetAllUserUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(r.Context(), "INSERT INTO user_usage_logs(user_id,used_traffic_at_reset,reset_at) SELECT id,used_traffic,now() FROM users")
+	// Python's global reset deliberately clears lifetime reset history;
+	// selected-user resets instead append a reset log.
+	_, err = tx.ExecContext(r.Context(), "UPDATE users SET used_traffic=0,status=CASE WHEN status='limited' THEN 'active'::userstatus ELSE status END")
 	if err == nil {
-		_, err = tx.ExecContext(r.Context(), "UPDATE users SET used_traffic=0,status=CASE WHEN expire IS NOT NULL AND expire<=now() THEN 'expired'::userstatus WHEN status='limited' THEN 'active'::userstatus ELSE status END,last_status_change=CASE WHEN expire IS NOT NULL AND expire<=now() OR status='limited' THEN now() ELSE last_status_change END,edit_at=now()")
+		_, err = tx.ExecContext(r.Context(), "DELETE FROM user_usage_logs")
 	}
 	if err == nil {
 		_, err = tx.ExecContext(r.Context(), "DELETE FROM next_plans")
-	}
-	if err == nil {
-		_, err = tx.ExecContext(r.Context(), "DELETE FROM notification_reminders WHERE type='data_usage'")
 	}
 	if err == nil {
 		var clean bool
@@ -257,4 +244,31 @@ func isPermissionScopeAll(raw []byte, resource, action string) bool {
 	}
 	scope, ok := permissionScope(value)
 	return ok && scope == 2
+}
+
+// resetSelectedUserUsage follows Python's _reset_users_traffic_and_log.
+// Callers hold row locks on the selection before invoking it.
+func resetSelectedUserUsage(ctx context.Context, tx *sql.Tx, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, query := range []string{
+		"INSERT INTO user_usage_logs(user_id,used_traffic_at_reset,reset_at) SELECT id,used_traffic,now() FROM users WHERE id=ANY($1)",
+		"UPDATE users SET used_traffic=0,status=CASE WHEN status='limited' THEN 'active'::userstatus ELSE status END WHERE id=ANY($1)",
+		"DELETE FROM next_plans WHERE user_id=ANY($1)",
+		"DELETE FROM notification_reminders WHERE user_id=ANY($1) AND type='data_usage' AND threshold>0",
+	} {
+		if _, err := tx.ExecContext(ctx, query, ids); err != nil {
+			return err
+		}
+	}
+	var clean bool
+	if err := tx.QueryRowContext(ctx, "SELECT coalesce((general->'usage'->>'reset_usage_clean_chart_data')::boolean,false) FROM settings ORDER BY id LIMIT 1").Scan(&clean); err != nil {
+		return err
+	}
+	if clean {
+		_, err := tx.ExecContext(ctx, "DELETE FROM node_user_usages WHERE user_id=ANY($1)", ids)
+		return err
+	}
+	return nil
 }

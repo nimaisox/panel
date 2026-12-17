@@ -207,16 +207,22 @@ func (p *panel) modify(action string) http.HandlerFunc {
 		case "revoke":
 			_, err = tx.Exec(`UPDATE users AS u SET sub_revoked_at=to_timestamp(`+tokenEpoch+`)+interval '1 millisecond',proxy_settings=$1 WHERE id=$2`, credentials(), id)
 		case "reset":
-			if _, err = tx.Exec("INSERT INTO user_usage_logs(user_id,used_traffic_at_reset,reset_at) SELECT id,used_traffic,CURRENT_TIMESTAMP FROM users WHERE id=$1", id); err == nil {
-				_, err = tx.Exec("UPDATE users SET used_traffic=0,status=CASE WHEN status='limited' THEN 'active' ELSE status END WHERE id=$1", id)
-			}
+			err = resetSelectedUserUsage(r.Context(), tx, []int64{id})
 		case "disabled":
 			var v struct{ Disabled *bool }
 			if !decode(w, r, &v) || v.Disabled == nil {
 				fail(w, 422)
 				return
 			}
-			_, err = tx.Exec("UPDATE users SET status=CASE WHEN $1 THEN 'disabled'::userstatus ELSE 'active'::userstatus END WHERE id=$2", *v.Disabled, id)
+			_, err = tx.Exec(`WITH desired AS (
+ SELECT id, CASE WHEN $1 THEN 'disabled'::userstatus
+ WHEN expire IS NOT NULL AND expire<=now() THEN 'expired'::userstatus
+ WHEN data_limit>0 AND used_traffic>=data_limit THEN 'limited'::userstatus
+ WHEN on_hold_expire_duration IS NOT NULL THEN 'on_hold'::userstatus ELSE 'active'::userstatus END AS new_status
+ FROM users WHERE id=$2)
+ UPDATE users u SET status=d.new_status,last_status_change=now(),
+ edit_at=CASE WHEN d.new_status='on_hold' THEN now() ELSE u.edit_at END
+ FROM desired d WHERE u.id=d.id AND u.status<>d.new_status`, *v.Disabled, id)
 		default:
 			var v struct {
 				Username   string
@@ -356,7 +362,8 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			fail(w, 409)
 			return
 		}
-		_, err = tx.Exec(`UPDATE users SET edit_at=CURRENT_TIMESTAMP,status=CASE
+		if action != "reset" && action != "disabled" {
+			_, err = tx.Exec(`UPDATE users SET edit_at=CURRENT_TIMESTAMP,status=CASE
 			WHEN status='active' AND expire<=CURRENT_TIMESTAMP THEN 'expired'::userstatus
 			WHEN status='active' AND data_limit>0 AND used_traffic>=data_limit THEN 'limited'::userstatus
 			WHEN status='limited' AND (data_limit IS NULL OR data_limit<=0 OR used_traffic<data_limit) AND (expire IS NULL OR expire>CURRENT_TIMESTAMP) THEN 'active'::userstatus
@@ -366,9 +373,10 @@ func (p *panel) modify(action string) http.HandlerFunc {
 			WHEN status='active' AND data_limit>0 AND used_traffic>=data_limit THEN CURRENT_TIMESTAMP
 			WHEN status='limited' AND (data_limit IS NULL OR data_limit<=0 OR used_traffic<data_limit) AND (expire IS NULL OR expire>CURRENT_TIMESTAMP) THEN CURRENT_TIMESTAMP
 			ELSE last_status_change END WHERE id=$1`, id)
-		if err != nil {
-			fail(w, 503)
-			return
+			if err != nil {
+				fail(w, 503)
+				return
+			}
 		}
 		v, err := p.userObject(tx.QueryRow(userQuery+" WHERE u.id=$1", id), key)
 		if err != nil || p.enqueue(tx, id, "") != nil || tx.Commit() != nil {
