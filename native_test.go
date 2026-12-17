@@ -420,7 +420,6 @@ func TestValidateAPIKeyPermissions(t *testing.T) {
 	}
 }
 
-
 func TestAdminManagementEndpoints(t *testing.T) {
 	dsn := testDB(t)
 	if err := initialize(dsn, "adminowner", "sample-pass-1234"); err != nil {
