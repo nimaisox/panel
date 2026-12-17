@@ -559,7 +559,6 @@ func TestAdminManagementEndpoints(t *testing.T) {
 	request("GET", "/api/admins", "", managerToken, http.StatusUnauthorized)
 }
 
-
 func TestAPIKeyPermissionSubset(t *testing.T) {
 	cases := []struct {
 		name      string
