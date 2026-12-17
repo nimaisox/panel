@@ -62,12 +62,19 @@ func (p *panel) groupWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	if id != "" {
 		var exists bool
-		if tx.QueryRow("SELECT EXISTS(SELECT 1 FROM groups WHERE id=$1)", id).Scan(&exists) != nil || !exists {
+		if tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM groups g, admins a JOIN admin_roles ar ON ar.id=a.role_id
+ WHERE g.id=$1 AND a.id=$2 AND (ar.is_owner OR ar.access->>'allowed_group_ids' IS NULL
+ OR (ar.access->'allowed_group_ids')::jsonb @> jsonb_build_array(g.id)))`, id, mustAdminID(r)).Scan(&exists) != nil || !exists {
 			fail(w, 404)
 			return
 		}
 	}
 	if r.Method == "DELETE" {
+		// Record affected users before cascade removal of group membership.
+		if err := p.enqueue(tx, 0, id); err != nil {
+			fail(w, 503)
+			return
+		}
 		if _, e := tx.Exec("DELETE FROM inbounds_groups_association WHERE group_id=$1", id); e != nil {
 			fail(w, 503)
 			return

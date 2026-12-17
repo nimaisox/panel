@@ -159,3 +159,53 @@ func TestHistoryCleanupAndRollup(t *testing.T) {
 		t.Fatalf("unexpected subscription history: %s: %v", latest, err)
 	}
 }
+
+func TestRoleResourceAccess(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	for _, stmt := range []string{
+		"INSERT INTO admins(username,role_id,hashed_password,created_at) SELECT 'limitedaccess',2,hashed_password,now() FROM admins WHERE username='owner'",
+		"INSERT INTO groups(id,name) VALUES(100,'allowed-group'),(101,'hidden-group')",
+		"INSERT INTO user_templates(id,name,data_limit,expire_duration) VALUES(100,'allowed-template',100,3600),(101,'hidden-template',100,3600)",
+		`UPDATE admin_roles SET access='{"allowed_group_ids":[100],"allowed_template_ids":[100]}' WHERE id=2`,
+	} {
+		if _, err := p.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		table, path string
+	}{
+		{"groups", "/api/groups"},
+		{"user_templates", "/api/user_templates"},
+	} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.SetPathValue("ownerID", "2")
+		w := httptest.NewRecorder()
+		p.list(w, r, tc.table, "name", "'id',id,'name',name")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "allowed-") || strings.Contains(w.Body.String(), "hidden-") {
+			t.Fatalf("access not enforced on %s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+		r.SetPathValue("id", "101")
+		w = httptest.NewRecorder()
+		p.list(w, r, tc.table, "name", "'id',id,'name',name")
+		if w.Code != 404 {
+			t.Fatalf("hidden resource returned %d: %s", w.Code, w.Body.String())
+		}
+	}
+	r := httptest.NewRequest("DELETE", "/api/group/101", nil)
+	r.SetPathValue("id", "101")
+	r.SetPathValue("ownerID", "2")
+	w := httptest.NewRecorder()
+	p.groupWrite(w, r)
+	if w.Code != 404 {
+		t.Fatalf("hidden group deletion returned %d: %s", w.Code, w.Body.String())
+	}
+}

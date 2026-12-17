@@ -104,6 +104,16 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 		conditions = append(conditions, "id=?")
 		args = append(args, mustAdminID(r))
 	}
+	// Python intersects group/template filters with the actor's current role
+	// access list even when the action itself is granted for all resources.
+	if table == "groups" || table == "user_templates" {
+		field := "allowed_group_ids"
+		if table == "user_templates" {
+			field = "allowed_template_ids"
+		}
+		conditions = append(conditions, "EXISTS (SELECT 1 FROM admins a JOIN admin_roles ar ON ar.id=a.role_id WHERE a.id=? AND (ar.is_owner OR ar.access->>'"+field+"' IS NULL OR (ar.access->'"+field+"')::jsonb @> jsonb_build_array("+table+".id)))")
+		args = append(args, mustAdminID(r))
+	}
 	item := r.PathValue("id")
 	if item != "" {
 		q.Set("ids", item)
