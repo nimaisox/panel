@@ -96,6 +96,10 @@ func (p *panel) list(w http.ResponseWriter, r *http.Request, table, col, fields 
 	q := r.URL.Query()
 	conditions := []string{"TRUE"}
 	args := []any{}
+	if table == "users" && r.PathValue("ownScope") == "true" {
+		conditions = append(conditions, "admin_id=?")
+		args = append(args, mustAdminID(r))
+	}
 	item := r.PathValue("id")
 	if item != "" {
 		q.Set("ids", item)
