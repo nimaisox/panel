@@ -1,7 +1,7 @@
 package main
 
 import (
-	"crypto/rand"
+	"context"\n\t"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -155,19 +155,88 @@ func (p *panel) apiKeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/api_keys/bulk/delete", p.protected(p.bulkDeleteAPIKeys))
 }
 
+
+func apiKeyPermissionSubset(requestedRaw, ceilingRaw []byte, owner bool) bool {
+	if !validateAPIKeyPermissions(json.RawMessage(requestedRaw)) {
+		return false
+	}
+	if owner {
+		return true
+	}
+	var requested, ceiling map[string]map[string]json.RawMessage
+	if json.Unmarshal(requestedRaw, &requested) != nil || json.Unmarshal(ceilingRaw, &ceiling) != nil {
+		return false
+	}
+	for resource, actions := range requested {
+		for action, requestedValue := range actions {
+			if len(requestedValue) == 0 || string(requestedValue) == "null" {
+				continue
+			}
+			grantedValue, exists := ceiling[resource][action]
+			if !exists || len(grantedValue) == 0 || string(grantedValue) == "null" {
+				return false
+			}
+			var requestedBool bool
+			if json.Unmarshal(requestedValue, &requestedBool) == nil {
+				if requestedBool {
+					var grantedBool bool
+					if json.Unmarshal(grantedValue, &grantedBool) != nil || !grantedBool {
+						return false
+					}
+				}
+				continue
+			}
+			var requestedScope, grantedScope map[string]json.RawMessage
+			if json.Unmarshal(requestedValue, &requestedScope) != nil {
+				return false
+			}
+			var grantedBool bool
+			if json.Unmarshal(grantedValue, &grantedBool) == nil {
+				if grantedBool {
+					continue
+				}
+				return false
+			}
+			if json.Unmarshal(grantedValue, &grantedScope) != nil {
+				return false
+			}
+			var want, have int
+			if json.Unmarshal(requestedScope["scope"], &want) != nil ||
+				json.Unmarshal(grantedScope["scope"], &have) != nil || want > have {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (p *panel) effectiveAdminPermissions(r *http.Request) ([]byte, bool) {
+	if raw := r.PathValue("apiKeyPermissions"); raw != "" {
+		return []byte(raw), true
+	}
+	id, err := strconv.ParseInt(r.PathValue("ownerID"), 10, 64)
+	if err != nil || id <= 0 {
+		return nil, false
+	}
+	var permissions []byte
+	if err := p.db.QueryRowContext(r.Context(), "SELECT role.permissions::text FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE a.id=$1", id).Scan(&permissions); err != nil {
+		return nil, false
+	}
+	return permissions, true
+}
+
+func (p *panel) adminPermissions(ctx context.Context, id int64) ([]byte, bool, error) {
+	var permissions []byte
+	var isOwner bool
+	err := p.db.QueryRowContext(ctx, "SELECT role.permissions::text,role.is_owner FROM admins a JOIN admin_roles role ON role.id=a.role_id WHERE a.id=$1", id).Scan(&permissions, &isOwner)
+	return permissions, isOwner, err
+}
+
 const apiKeyResponseSQL = `(to_jsonb(k)-'key_hash') || jsonb_build_object('is_expired',k.expire_date IS NOT NULL AND k.expire_date<=CURRENT_TIMESTAMP)`
 
 func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("isOwner") != "true" {
-		fail(w, http.StatusForbidden)
-		return
-	}
 	if !p.write {
 		fail(w, http.StatusServiceUnavailable)
-		return
-	}
-	if r.PathValue("apiKeyID") != "" {
-		fail(w, http.StatusForbidden)
 		return
 	}
 	input, ok := decodeAPIKeyInput(w, r)
@@ -183,9 +252,13 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden)
 		return
 	}
-	if input.AdminID != nil && *input.AdminID != adminID {
-		fail(w, http.StatusForbidden)
-		return
+	isOwner := r.PathValue("isOwner") == "true"
+	if input.AdminID != nil {
+		if !isOwner && *input.AdminID != adminID {
+			fail(w, http.StatusForbidden)
+			return
+		}
+		adminID = *input.AdminID
 	}
 	var exists bool
 	if err := p.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM admins WHERE id=$1)", adminID).Scan(&exists); err != nil {
@@ -196,14 +269,34 @@ func (p *panel) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound)
 		return
 	}
+	inherit := true
+	if input.Inherit != nil {
+		inherit = *input.Inherit
+	}
+	if r.PathValue("apiKeyID") != "" && inherit {
+		reply(w, http.StatusForbidden, object{"detail": "API keys cannot create inheriting API keys"})
+		return
+	}
+	if !inherit {
+		creatorPermissions, ok := p.effectiveAdminPermissions(r)
+		if !ok || !apiKeyPermissionSubset(input.Permissions, creatorPermissions, isOwner) {
+			fail(w, http.StatusForbidden)
+			return
+		}
+		targetPermissions, targetIsOwner, err := p.adminPermissions(r.Context(), adminID)
+		if err != nil {
+			fail(w, http.StatusNotFound)
+			return
+		}
+		if !apiKeyPermissionSubset(input.Permissions, targetPermissions, targetIsOwner) {
+			fail(w, http.StatusForbidden)
+			return
+		}
+	}
 	raw, hash, ok := newAPIKey()
 	if !ok {
 		fail(w, http.StatusInternalServerError)
 		return
-	}
-	inherit := true
-	if input.Inherit != nil {
-		inherit = *input.Inherit
 	}
 	permissions := "{}"
 	if !inherit && len(input.Permissions) > 0 {
