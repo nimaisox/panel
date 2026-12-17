@@ -358,6 +358,9 @@ func apiRoutePermission(r *http.Request) (apiPermission, bool) {
 			action = "reset_usage"
 		}
 	}
+	if resource == "groups" && (path == "/api/groups/bulk/add" || path == "/api/groups/bulk/remove") {
+		action = "update"
+	}
 	if strings.Contains(path, "/bulk/disable") || strings.Contains(path, "/bulk/enable") ||
 		strings.Contains(path, "/bulk/users/disable") || strings.Contains(path, "/bulk/users/activate") {
 		action = "update"
@@ -583,6 +586,7 @@ func (p *panel) routes(public http.Handler) http.Handler {
 	p.adminManagementRoutes(mux)
 	p.catalog(mux)
 	p.userTemplateRoutes(mux)
+	p.groupBulkRoutes(mux)
 	mux.HandleFunc("POST /api/admin/token", p.login)
 	mux.HandleFunc("GET /api/admin", p.protected(p.profile))
 	mux.HandleFunc("GET /api/system", p.protected(p.stats))

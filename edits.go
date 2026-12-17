@@ -75,16 +75,11 @@ func (p *panel) groupWrite(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503)
 			return
 		}
-		if _, e := tx.Exec("DELETE FROM inbounds_groups_association WHERE group_id=$1", id); e != nil {
-			fail(w, 503)
-			return
-		}
-		if _, e := tx.Exec("DELETE FROM groups WHERE id=$1", id); e != nil {
-			fail(w, 409)
-			return
-		}
 		groupID, _ := strconv.ParseInt(id, 10, 64)
-		if err := removeRoleAccessIDs(r.Context(), tx, "allowed_group_ids", []int64{groupID}); err != nil {
+		if !p.groupWireGuardSupported(w, tx) {
+			return
+		}
+		if err := deleteGroups(r.Context(), tx, []int64{groupID}); err != nil {
 			fail(w, 503)
 			return
 		}
