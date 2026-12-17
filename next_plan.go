@@ -72,10 +72,9 @@ func (p *panel) applyNextPlan(ctx context.Context, userID int64) error {
 		return err
 	}
 
+	// Keep the same arithmetic as Python: a zero or NULL current limit is
+	// treated as zero before subtracting the traffic already consumed.
 	remaining := currentLimit - used
-	if remaining < 0 {
-		remaining = 0
-	}
 	newLimit := nextLimit
 	if addRemaining {
 		newLimit += remaining
