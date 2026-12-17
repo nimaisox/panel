@@ -379,3 +379,27 @@ func TestAPIKeyManagementEndpoints(t *testing.T) {
 	request("DELETE", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNoContent)
 	request("GET", "/api/api_key/"+strconv.FormatInt(key.ID, 10), "", login.Token, http.StatusNotFound)
 }
+
+
+func TestValidateAPIKeyPermissions(t *testing.T) {
+	cases := []struct {
+		name        string
+		permissions string
+		want        bool
+	}{
+		{"known grant", `{"users":{"read_simple":true}}`, true},
+		{"known scoped grant", `{"users":{"read":{"scope":1}}}`, true},
+		{"invalid scope", `{"users":{"read":{"scope":3}}}`, false},
+		{"unknown resource", `{"unknown":{"read":true}}`, false},
+		{"unknown action", `{"users":{"unknown":true}}`, false},
+		{"unknown scope key", `{"users":{"read":{"scope":2,"extra":true}}}`, false},
+		{"invalid value", `{"users":{"read":"yes"}}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validateAPIKeyPermissions(json.RawMessage(tc.permissions)); got != tc.want {
+				t.Fatalf("validateAPIKeyPermissions()=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
