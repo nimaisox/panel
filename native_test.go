@@ -122,7 +122,7 @@ func TestStandalone(t *testing.T) {
 	exec("UPDATE admins SET password_reset_at=now()+interval '1 minute'")
 	request("/api/admin", "", 401)
 	exec("UPDATE admins SET password_reset_at=NULL,status='disabled'")
-	request("/api/admin", "", 401)
+	request("/api/admin", "", 403)
 	exec("UPDATE admins SET status='active',hashed_password='changed'")
 	request("/api/admin", "", 401)
 }
