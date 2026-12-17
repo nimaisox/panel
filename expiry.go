@@ -20,6 +20,32 @@ func (p *panel) expireUsers(ctx context.Context) error {
 	return err
 }
 
+// limitAdmins applies admin data quotas and queues user snapshots when the role
+// disconnect policy requires affected users to be removed from connected nodes.
+func (p *panel) limitAdmins(ctx context.Context) error {
+	if !p.nodeSync {
+		_, err := p.db.ExecContext(ctx, `UPDATE admins a SET status='limited',last_status_change=now()
+ FROM admin_roles r
+ WHERE a.role_id=r.id AND a.status='active' AND coalesce(a.data_limit,0)>0
+ AND a.used_traffic>=a.data_limit`)
+		return err
+	}
+	_, err := p.db.ExecContext(ctx, `WITH limited AS (
+ UPDATE admins a SET status='limited',last_status_change=now()
+ FROM admin_roles r
+ WHERE a.role_id=r.id AND a.status='active' AND coalesce(a.data_limit,0)>0
+ AND a.used_traffic>=a.data_limit
+ RETURNING a.id,r.disconnect_users_when_limited
+)
+INSERT INTO panel_node_changes(node_id,user_id)
+SELECT n.id,u.id FROM limited l
+JOIN users u ON u.admin_id=l.id
+CROSS JOIN nodes n
+WHERE l.disconnect_users_when_limited AND n.connection_type='grpc'
+ON CONFLICT(node_id,user_id) DO UPDATE SET revision=excluded.revision`)
+	return err
+}
+
 func (p *panel) runExpiry(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -33,6 +59,9 @@ func (p *panel) runExpiry(ctx context.Context) {
 		}
 		if err := p.limitUsers(ctx); err != nil && ctx.Err() == nil {
 			log.Print("cannot limit users")
+		}
+		if err := p.limitAdmins(ctx); err != nil && ctx.Err() == nil {
+			log.Print("cannot limit admins")
 		}
 		if err := p.processNextPlans(ctx); err != nil && ctx.Err() == nil {
 			log.Print("cannot activate next plans")

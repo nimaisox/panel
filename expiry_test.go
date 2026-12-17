@@ -64,6 +64,40 @@ VALUES
 	}
 }
 
+func TestAdminQuotaEnforcement(t *testing.T) {
+	dsn := testDB(t)
+	if err := initialize(dsn, "owner", "sample-pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := connectPanel(dsn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.db.Close()
+	if err := p.enableSync(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`UPDATE admin_roles SET disconnect_users_when_limited=true WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`INSERT INTO admins(username,role_id,hashed_password,status,used_traffic,data_limit,created_at)
+ SELECT 'quota-admin',2,hashed_password,'active',100,100,now() FROM admins WHERE username='owner'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.limitAdmins(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := p.db.QueryRow(`SELECT status::text FROM admins WHERE username='quota-admin'`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "limited" {
+		t.Fatalf("admin quota was not enforced: %s", status)
+	}
+}
+
 func TestOnHoldTimeoutDisableAndDelete(t *testing.T) {
 	for _, action := range []string{"disable", "delete"} {
 		t.Run(action, func(t *testing.T) {
