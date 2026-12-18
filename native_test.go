@@ -288,6 +288,8 @@ func TestAPIKeyPermissionEvaluation(t *testing.T) {
 		{"bulk user disable not granted by admin permission", "/api/admins/bulk/users/disable", "POST", `{"admins":{"update":true}}`, false},
 		{"general cannot read secrets", "/api/settings", "GET", `{"settings":{"read_general":true}}`, false},
 		{"settings reader", "/api/settings", "GET", `{"settings":{"read":true}}`, true},
+		{"reader cannot edit settings", "/api/settings", "PUT", `{"settings":{"read":true}}`, false},
+		{"settings update", "/api/settings", "PUT", `{"settings":{"update":true}}`, true},
 		{"settings general uses dedicated read permission", "/api/settings/general", "GET", `{"settings":{"read_general":true}}`, true},
 		{"node usage history requires stats", "/api/node/usage", "GET", `{"nodes":{"stats":{"scope":2}}}`, true},
 		{"node outbound history requires stats", "/api/node/usage/outbounds", "GET", `{"nodes":{"stats":true}}`, true},

@@ -34,6 +34,7 @@ func (p *panel) catalog(m *http.ServeMux) {
 		fail(w, http.StatusNotImplemented)
 	}))
 	m.HandleFunc("GET /api/settings", p.protected(p.settingsResponse))
+	m.HandleFunc("PUT /api/settings", p.protected(p.modifySettings))
 	m.HandleFunc("GET /api/settings/general", p.protected(p.generalSettingsResponse))
 }
 

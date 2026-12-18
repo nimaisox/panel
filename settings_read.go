@@ -10,6 +10,8 @@ import (
 type settingField struct {
 	model    string
 	fallback any
+	kind     string
+	min, max int
 }
 
 // Project only model fields. Keep arbitrary maps (e.g. response_headers)
