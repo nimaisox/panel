@@ -17,7 +17,7 @@ import (
 type subscriptionSettings struct {
 	Rules           []struct{ Pattern, Target string }
 	Manual          map[string]bool `json:"manual_sub_request"`
-	Interval        string          `json:"update_interval"`
+	Interval        json.RawMessage `json:"update_interval"`
 	Title           string          `json:"profile_title"`
 	Support         string          `json:"support_url"`
 	DisableTemplate bool            `json:"disable_sub_template"`
@@ -190,7 +190,7 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, id string, issu
 	headers := w.Header()
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d", used, total, expire))
-	headers.Set("Profile-Update-Interval", conf.Interval)
+	headers.Set("Profile-Update-Interval", subscriptionInterval(conf.Interval))
 	headers.Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(conf.Title)))
 	headers.Set("Support-URL", conf.Support)
 	if r.Method == "HEAD" {

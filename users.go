@@ -290,6 +290,9 @@ func (p *panel) subscription(w http.ResponseWriter, r *http.Request) {
 		p.history(w, r, "subscription", id)
 		return
 	}
+	if p.subscriptionPage(w, r, parts[1], issued, key) {
+		return
+	}
 	if r.PathValue("format") != "info" {
 		p.download(w, r, parts[1], issued)
 		return

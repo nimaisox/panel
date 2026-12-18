@@ -109,6 +109,22 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal("batch hosts", w.Code)
 	}
 	call("POST", "/api/hosts/bulk/delete", `{"ids":[2]}`, 200)
+	browser := httptest.NewRequest("GET", sub, nil)
+	browser.Header.Set("Accept", "text/html")
+	bw := httptest.NewRecorder()
+	h.ServeHTTP(bw, browser)
+	if bw.Code != 200 || !strings.Contains(bw.Body.String(), "server.example") || !strings.Contains(bw.Body.String(), "example - Subscription") {
+		t.Fatal("subscription HTML", bw.Code)
+	}
+	rawView := call("GET", sub+"/raw", "", 200)["body"].(map[string]any)
+	if len(rawView["links"].([]any)) != 1 || rawView["user"].(map[string]any)["proxy_settings"] != nil {
+		t.Fatal("raw metadata")
+	}
+	apps := httptest.NewRecorder()
+	h.ServeHTTP(apps, httptest.NewRequest("GET", sub+"/apps", nil))
+	if apps.Code != 200 || strings.TrimSpace(apps.Body.String()) != "[]" {
+		t.Fatal("subscription apps", apps.Code)
+	}
 	plain := fetch("GET", sub+"/links", "", 200)
 	if !strings.HasPrefix(plain, "ss://") || !strings.HasSuffix(plain, "@server.example:1080#Demo%20example") {
 		t.Fatal("invalid link")

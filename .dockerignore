@@ -7,6 +7,7 @@
 !internal/nodepb/
 !internal/nodepb/*.go
 !app/templates/home/index.html
+!app/templates/subscription/index.html
 !dashboard/
 !dashboard/**
 dashboard/node_modules
