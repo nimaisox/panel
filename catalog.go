@@ -33,14 +33,7 @@ func (p *panel) catalog(m *http.ServeMux) {
 	m.HandleFunc("POST /api/core/{id}/restart", p.protected(func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotImplemented)
 	}))
-	m.HandleFunc("GET /api/settings/general", p.protected(func(w http.ResponseWriter, r *http.Request) {
-		var raw []byte
-		if p.db.QueryRowContext(r.Context(), "SELECT general FROM settings ORDER BY id LIMIT 1").Scan(&raw) != nil {
-			fail(w, 503)
-			return
-		}
-		reply(w, 200, json.RawMessage(raw))
-	}))
+	m.HandleFunc("GET /api/settings/general", p.protected(p.generalSettingsResponse))
 }
 
 type coreWriteRequest struct {
