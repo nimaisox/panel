@@ -33,6 +33,7 @@ func (p *panel) catalog(m *http.ServeMux) {
 	m.HandleFunc("POST /api/core/{id}/restart", p.protected(func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotImplemented)
 	}))
+	m.HandleFunc("GET /api/settings", p.protected(p.settingsResponse))
 	m.HandleFunc("GET /api/settings/general", p.protected(p.generalSettingsResponse))
 }
 

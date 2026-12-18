@@ -163,3 +163,4 @@ Go API authentication accepts active API keys belonging to active admins. Inheri
 
 - HTML پیش‌فرض اشتراک با فایل موجود مخزن، مسیرهای raw و apps و فیلتر برنامه‌ها بر اساس HWID منتقل شدند. فایل‌های HTML در CUSTOM_TEMPLATES_DIRECTORY با SUBSCRIPTION_PAGE_TEMPLATE یا sub_template مدیر انتخاب می‌شوند. فقط عبارت‌ها و حلقه‌های شناخته‌شدهٔ قالب اصلی پشتیبانی می‌شوند. عبارت‌های دیگر Jinja با ۵۰۱ رد می‌شوند. جایگزینی متغیرهای پیشرفته و هدرهای سفارشی هنوز کامل نیست.
 - پاسخ GET /api/settings/general مقادیر پیش‌فرض usage و node_health و متغیرهای سفارشی بخش subscription را مطابق Python برمی‌گرداند. API کامل تنظیمات هنوز منتقل نشده است.
+- خواندن هشت بخش GET /api/settings با مجوز settings.read، فیلدهای مجاز و پیش‌فرض‌های مدل‌های Python در settings_models.go پیاده‌سازی شد. این فهرست باید با تغییر مدل‌ها بازبینی شود. اعتبارسنجی کامل Pydantic، PUT و راه‌اندازی مجدد سرویس‌ها هنوز باقی است.
